@@ -11,6 +11,7 @@
 #define FD_TXN_M_TPU_SOURCE_GOSSIP (3UL)
 #define FD_TXN_M_TPU_SOURCE_BUNDLE (4UL)
 #define FD_TXN_M_TPU_SOURCE_TXSEND (5UL)
+#define FD_TXN_M_TPU_SOURCE_HTPU   (7UL)
 
 struct fd_txn_m {
   /* The block height of the computed slot that this transaction is
@@ -60,8 +61,9 @@ struct fd_txn_m {
     ulong bundle_txn_cnt;
     uchar commission;
     uchar commission_pubkey[ 32 ];
+    uchar commit_first_only;
 
-    /* alignof is 8, so 7 bytes of padding here */
+    /* alignof is 8, so 6 bytes of padding here */
 
   } block_engine;
 

@@ -1,4 +1,4 @@
-.PHONY: default all info check bin rust include lib unit-test integration-test fuzz-test help clean distclean asm ppp show-deps proof
+.PHONY: default all info check bin include lib unit-test integration-test fuzz-test help clean distclean asm ppp show-deps proof
 .PHONY: run-unit-test run-integration-test run-script-test run-fuzz-test
 .PHONY: seccomp-policies cov-report dist-cov-report frontend frontend-generated frontend-clean env objdir
 
@@ -170,7 +170,7 @@ help:
 	# "make all" is equivalent to "make bin include lib unit-test fuzz-test"
 	# "make info" makes build info $(OBJDIR)/info for the current platform (if not already made)
 	# "make check" quickly checks for obvious compile errors
-	# "make bin" makes all binaries for the current platform (except those requiring the Rust toolchain)
+	# "make bin" makes all binaries for the current platform
 	# "make include" makes all include files for the current platform
 	# "make lib" makes all libraries for the current platform
 	# "make unit-test" makes all unit-tests for the current platform

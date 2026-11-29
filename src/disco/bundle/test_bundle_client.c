@@ -1,5 +1,7 @@
 #include "test_bundle_common.c"
+#include "proto/auth.pb.h"
 #include "proto/block_engine.pb.h"
+#include "proto/packet.pb.h"
 #include "../../ballet/base58/fd_base58.h"
 #include "../../third_party/nanopb/pb_encode.h"
 #include "../../util/tmpl/fd_unit_test.c"
@@ -7,6 +9,10 @@
 #include <sys/socket.h>
 
 FD_IMPORT_BINARY( test_bundle_response, "src/disco/bundle/test_bundle_response.binpb" );
+
+__attribute__((weak)) char const fdctl_version_string[] = "0.0.0";
+
+#define TEST_STEM_BURST (5UL)
 
 static long g_clock = 1L;
 
@@ -73,10 +79,24 @@ FD_UNIT_TEST( bundle_rx ) {
       FD_BUNDLE_CLIENT_REQ_Bundle_SubscribeBundles
   );
 
-  FD_TEST( pending_txn_cnt( state->pending_txns )>2UL );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==2UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )>0UL );
 
   test_bundle_env_destroy( env );
 }
+
+/* Bundle with 6 transactions (one over the limit).  Shared with the
+   source-mixing tests further down. */
+static uchar subscribe_bundles_msg_x5[] = {
+  0x0a, 0x52, 0x0a, 0x4b, 0x1a, 0x0d, 0x0a, 0x01, 0x48, 0x12, 0x08,
+  0x08, 0x01, 0x12, 0x00, 0x18, 0x00, 0x28, 0x00, 0x1a, 0x0d, 0x0a,
+  0x01, 0x48, 0x12, 0x08, 0x08, 0x01, 0x12, 0x00, 0x18, 0x00, 0x28,
+  0x00, 0x1a, 0x0d, 0x0a, 0x01, 0x48, 0x12, 0x08, 0x08, 0x01, 0x12,
+  0x00, 0x18, 0x00, 0x28, 0x00, 0x1a, 0x0d, 0x0a, 0x01, 0x48, 0x12,
+  0x08, 0x08, 0x01, 0x12, 0x00, 0x18, 0x00, 0x28, 0x00, 0x1a, 0x0d,
+  0x0a, 0x01, 0x48, 0x12, 0x08, 0x08, 0x01, 0x12, 0x00, 0x18, 0x00,
+  0x28, 0x00, 0x12, 0x03, 0x00, 0x00, 0x00
+};
 
 FD_UNIT_TEST( bundle_rx_too_many_txns ) {
   test_bundle_env_t env[1]; test_bundle_env_create( env, wksp );
@@ -110,16 +130,6 @@ FD_UNIT_TEST( bundle_rx_too_many_txns ) {
     ]
   }
   */
-  static uchar subscribe_bundles_msg_x5[] = {
-    0x0a, 0x52, 0x0a, 0x4b, 0x1a, 0x0d, 0x0a, 0x01, 0x48, 0x12, 0x08,
-    0x08, 0x01, 0x12, 0x00, 0x18, 0x00, 0x28, 0x00, 0x1a, 0x0d, 0x0a,
-    0x01, 0x48, 0x12, 0x08, 0x08, 0x01, 0x12, 0x00, 0x18, 0x00, 0x28,
-    0x00, 0x1a, 0x0d, 0x0a, 0x01, 0x48, 0x12, 0x08, 0x08, 0x01, 0x12,
-    0x00, 0x18, 0x00, 0x28, 0x00, 0x1a, 0x0d, 0x0a, 0x01, 0x48, 0x12,
-    0x08, 0x08, 0x01, 0x12, 0x00, 0x18, 0x00, 0x28, 0x00, 0x1a, 0x0d,
-    0x0a, 0x01, 0x48, 0x12, 0x08, 0x08, 0x01, 0x12, 0x00, 0x18, 0x00,
-    0x28, 0x00, 0x12, 0x03, 0x00, 0x00, 0x00
-  };
 
   state->builder_info_avail = 1;
   fd_bundle_client_grpc_rx_msg(
@@ -128,7 +138,7 @@ FD_UNIT_TEST( bundle_rx_too_many_txns ) {
       FD_BUNDLE_CLIENT_REQ_Bundle_SubscribeBundles
   );
 
-  FD_TEST( pending_txn_cnt( state->pending_txns )==5UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==5UL );
   test_bundle_env_destroy( env );
 
   test_bundle_env_create( env, wksp );
@@ -155,7 +165,7 @@ FD_UNIT_TEST( bundle_rx_too_many_txns ) {
   );
 
   FD_TEST( state->bundle_txn_cnt==6 );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==0UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==0UL );
   test_bundle_env_destroy( env );
 }
 
@@ -188,6 +198,7 @@ FD_UNIT_TEST( bundle_no_builder_fee_info ) {
       FD_BUNDLE_CLIENT_REQ_Bundle_SubscribeBundles
   );
   FD_TEST( pending_txn_cnt( state->pending_txns )==1UL );
+  FD_TEST( pending_txn_empty( state->pending_bundles ) );
   FD_TEST( state->metrics.bundle_received_cnt          ==0UL );
   FD_TEST( state->metrics.missing_builder_info_fail_cnt==1UL );
 
@@ -480,6 +491,11 @@ FD_UNIT_TEST( bundle_client_status ) {
     FD_TEST( fd_bundle_client_status( state )==1 );
     state->auther.state = FD_BUNDLE_AUTH_STATE_DONE_WAIT;
   }
+  for( int auth_state=FD_BUNDLE_AUTH_STATE_REQ_REFRESH; auth_state<=FD_BUNDLE_AUTH_STATE_WAIT_REFRESH; auth_state++ ) {
+    state->auther.state = auth_state;
+    FD_TEST( fd_bundle_client_status( state )==2 ); /* refreshing the token without downtime */
+  }
+  state->auther.state = FD_BUNDLE_AUTH_STATE_DONE_WAIT;
 
   FD_TEST( fd_bundle_client_status( state )==2 );
   state->builder_info_wait = 1;
@@ -817,6 +833,23 @@ FD_UNIT_TEST( bundle_client_subscribe_packets ) {
   test_bundle_env_destroy( env );
 }
 
+/* An undecodable GetTpuConfigs response is a failed request: the client
+   backs off before asking again instead of re-requesting at once. */
+FD_UNIT_TEST( tpu_configs_decode_fail_backs_off ) {
+  test_bundle_env_t env[1]; test_bundle_env_create( env, wksp );
+  fd_bundle_tile_t * state = env->state;
+
+  state->tpu_config_wait = 1;
+  static uchar const truncated[] = { 0x0a, 0xff }; /* length varint cut short */
+  fd_bundle_tpu_client_grpc_callbacks.rx_msg( state, truncated, sizeof(truncated), FD_BUNDLE_CLIENT_REQ_GetTpuConfigs );
+  FD_TEST( !state->tpu_config_avail );
+  FD_TEST( !state->tpu_config_wait );
+  FD_TEST( state->tpu_backoff_iter==1U );
+  FD_TEST( state->metrics.decode_fail_cnt==1UL );
+
+  test_bundle_env_destroy( env );
+}
+
 /* Verify that the client subscribes to bundles */
 
 FD_UNIT_TEST( bundle_client_subscribe_bundles ) {
@@ -886,7 +919,169 @@ FD_UNIT_TEST( bundle_client_subscribe_bundles ) {
   test_bundle_env_destroy( env );
 }
 
-#define TEST_STEM_BURST (5UL)
+/* Encodes a GenerateAuthTokensResponse with tokens "AT1" and "RT1" */
+
+static ulong
+encode_auth_tokens_response( uchar * payload_buf,
+                             ulong   payload_buf_sz,
+                             long    access_expires_at,
+                             long    refresh_expires_at ) {
+  auth_GenerateAuthTokensResponse resp = auth_GenerateAuthTokensResponse_init_default;
+  resp.has_access_token                     = 1;
+  resp.access_token.value.size              = 3;
+  fd_memcpy( resp.access_token.value.bytes, "AT1", 3UL );
+  resp.access_token.has_expires_at_utc      = 1;
+  resp.access_token.expires_at_utc.seconds  = access_expires_at/(long)1e9;
+  resp.has_refresh_token                    = 1;
+  resp.refresh_token.value.size             = 3;
+  fd_memcpy( resp.refresh_token.value.bytes, "RT1", 3UL );
+  resp.refresh_token.has_expires_at_utc     = 1;
+  resp.refresh_token.expires_at_utc.seconds = refresh_expires_at/(long)1e9;
+
+  pb_ostream_t ostream = pb_ostream_from_buffer( payload_buf, payload_buf_sz );
+  FD_TEST( pb_encode( &ostream, &auth_GenerateAuthTokensResponse_msg, &resp ) );
+  return ostream.bytes_written;
+}
+
+/* Verify that the client refreshes the access token */
+
+FD_UNIT_TEST( bundle_client_refresh_token ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  test_bundle_env_mock_conn( env );
+  fd_bundle_tile_t * const state       = env->state;
+  fd_grpc_client_t * const grpc_client = state->grpc_client;
+  state->builder_info_valid_until = LONG_MAX;
+  state->keepalive->ts_next_tx    = LONG_MAX;
+  int charge_busy = 0;
+
+  /* Access token expires in 1h, refresh token in 24h */
+  long const t0 = (long)1000e9;
+  g_clock = t0;
+  uchar pb_buf[ 256 ];
+  ulong pb_sz = encode_auth_tokens_response( pb_buf, sizeof(pb_buf), t0+(long)3600e9, t0+(long)86400e9 );
+  fd_bundle_client_grpc_rx_msg( state, pb_buf, pb_sz, FD_BUNDLE_CLIENT_REQ_Auth_GenerateAuthTokens );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_DONE_WAIT );
+
+  /* Refresh halfway to expiry */
+  FD_TEST( fd_bundle_client_next_deadline( state, t0 )==t0+(long)1800e9 );
+  g_clock = t0+(long)1800e9;
+  fd_bundle_client_step( state, &charge_busy );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_REQ_REFRESH );
+  fd_bundle_client_step( state, &charge_busy );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_WAIT_REFRESH );
+
+  /* The passed refresh_at must not keep the tile awake */
+  FD_TEST( fd_bundle_client_next_deadline( state, g_clock )>g_clock );
+
+  /* Get newly created stream */
+  FD_TEST( grpc_client->stream_cnt==3 );
+  fd_grpc_h2_stream_t * stream = grpc_client->streams[ 2 ];
+  FD_TEST( stream->request_ctx==FD_BUNDLE_CLIENT_REQ_Auth_RefreshAccessToken );
+
+  /* Request header */
+  char const * const hdrs[] = {
+    ":method",      "POST",
+    ":scheme",      "https",
+    ":path",        "/auth.AuthService/RefreshAccessToken",
+    "te",           "trailers",
+    "content-type", "application/grpc+proto",
+    "user-agent",   "grpc-firedancer/0.0.0",
+    NULL
+  };
+  fd_h2_rbuf_t * wire = wire_rx( env );
+  expect_h2_hdr( wire, stream->s.stream_id, hdrs );
+
+  /* Other requests go out while the refresh is in flight, and no
+     second refresh does */
+  state->builder_info_valid_until = g_clock-1L;
+  fd_bundle_client_step( state, &charge_busy );
+  FD_TEST( state->builder_info_wait==1 );
+  FD_TEST( grpc_client->stream_cnt==4 );
+
+  /* Inject a response */
+  long const t1 = g_clock;
+  auth_RefreshAccessTokenResponse resp = auth_RefreshAccessTokenResponse_init_default;
+  resp.has_access_token                    = 1;
+  resp.access_token.value.size             = 3;
+  fd_memcpy( resp.access_token.value.bytes, "AT2", 3UL );
+  resp.access_token.has_expires_at_utc     = 1;
+  resp.access_token.expires_at_utc.seconds = ( t1+(long)3600e9 )/(long)1e9;
+  pb_ostream_t ostream = pb_ostream_from_buffer( pb_buf, sizeof(pb_buf) );
+  FD_TEST( pb_encode( &ostream, &auth_RefreshAccessTokenResponse_msg, &resp ) );
+  fd_bundle_client_grpc_rx_msg( state, pb_buf, ostream.bytes_written, FD_BUNDLE_CLIENT_REQ_Auth_RefreshAccessToken );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_DONE_WAIT );
+  FD_TEST( state->auther.access_token_sz==3 && fd_memeq( state->auther.access_token, "AT2", 3UL ) );
+
+  /* The next refresh waits for half the new token's lifetime */
+  g_clock = t1+(long)1800e9-1L;
+  fd_bundle_client_step( state, &charge_busy );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_DONE_WAIT );
+
+  test_bundle_env_destroy( env );
+}
+
+/* Verify that the client re-authenticates before the refresh token
+   expires */
+
+FD_UNIT_TEST( bundle_client_reauth ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  test_bundle_env_mock_conn( env );
+  fd_bundle_tile_t * const state       = env->state;
+  fd_grpc_client_t * const grpc_client = state->grpc_client;
+  state->builder_info_valid_until = LONG_MAX;
+  state->keepalive->ts_next_tx    = LONG_MAX;
+  int charge_busy = 0;
+
+  /* Refresh token expires in 30m, before the access token needs a
+     refresh */
+  long const t0 = (long)1000e9;
+  g_clock = t0;
+  uchar pb_buf[ 256 ];
+  ulong pb_sz = encode_auth_tokens_response( pb_buf, sizeof(pb_buf), t0+(long)3600e9, t0+(long)1800e9 );
+  fd_bundle_client_grpc_rx_msg( state, pb_buf, pb_sz, FD_BUNDLE_CLIENT_REQ_Auth_GenerateAuthTokens );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_DONE_WAIT );
+
+  /* Re-authenticate halfway to the refresh token's expiry */
+  FD_TEST( fd_bundle_client_next_deadline( state, t0 )==t0+(long)900e9 );
+  g_clock = t0+(long)900e9-1L;
+  fd_bundle_client_step( state, &charge_busy );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_DONE_WAIT );
+  g_clock = t0+(long)900e9;
+  fd_bundle_client_step( state, &charge_busy );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_REQ_CHALLENGE );
+  fd_bundle_client_step( state, &charge_busy );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_WAIT_CHALLENGE );
+  FD_TEST( grpc_client->stream_cnt==3 );
+  FD_TEST( grpc_client->streams[ 2 ]->request_ctx==FD_BUNDLE_CLIENT_REQ_Auth_GenerateAuthChallenge );
+
+  /* The current access token stays in use until a new one arrives */
+  FD_TEST( state->auther.access_token_sz==3 && fd_memeq( state->auther.access_token, "AT1", 3UL ) );
+
+  test_bundle_env_destroy( env );
+}
+
+/* Verify that a refresh rejected by the server re-authenticates */
+
+FD_UNIT_TEST( bundle_client_refresh_failed ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  test_bundle_env_mock_conn( env );
+
+  fd_bundle_tile_t * state = env->state;
+  fd_grpc_resp_hdrs_t hdrs = {
+    .h2_status   = 200,
+    .grpc_status = FD_GRPC_STATUS_UNAVAILABLE
+  };
+  state->auther.state = FD_BUNDLE_AUTH_STATE_WAIT_REFRESH;
+  fd_bundle_client_grpc_rx_end( state, FD_BUNDLE_CLIENT_REQ_Auth_RefreshAccessToken, &hdrs );
+  FD_TEST( state->auther.state==FD_BUNDLE_AUTH_STATE_REQ_CHALLENGE );
+  FD_TEST( state->auther.needs_poll==1 );
+  FD_TEST( state->defer_reset==0 );
+
+  test_bundle_env_destroy( env );
+}
 
 typedef struct {
   uchar const * payload;
@@ -903,6 +1098,7 @@ typedef struct {
   ulong                      packet_cnt;
   uchar                      uuid[ 16 ];
   ulong                      uuid_sz;
+  int                        commit_first_only;
 } test_bundle_desc_t;
 
 typedef struct {
@@ -951,6 +1147,7 @@ encode_test_bundle_list( pb_ostream_t *     stream,
     FD_TEST( desc->uuid_sz<=sizeof(bundle_uuid.uuid.bytes) );
     bundle_uuid.uuid.size = (pb_size_t)desc->uuid_sz;
     fd_memcpy( bundle_uuid.uuid.bytes, desc->uuid, desc->uuid_sz );
+    bundle_uuid.commit_first_only = !!desc->commit_first_only;
 
     if( FD_UNLIKELY( !pb_encode_tag_for_field( stream, field ) ) ) return false;
     if( FD_UNLIKELY( !pb_encode_submessage( stream, &bundle_BundleUuid_msg, &bundle_uuid ) ) ) return false;
@@ -1045,16 +1242,17 @@ expect_published_txn( test_bundle_env_t const * env,
 
 static ulong
 publish_after_credit( fd_bundle_tile_t * state ) {
-  if( pending_txn_empty( state->pending_txns ) ) return 0UL;
+  fd_bundle_pending_txn_t * txns = fd_ptr_if( !pending_txn_empty( state->pending_bundles ), state->pending_bundles, state->pending_txns );
+  if( pending_txn_empty( txns ) ) return 0UL;
 
   fd_stem_context_t * stem = state->stem;
-  fd_bundle_pending_txn_t * head = pending_txn_peek_head( state->pending_txns );
+  fd_bundle_pending_txn_t * head = pending_txn_peek_head( txns );
   ulong drain_seq = head->bundle_seq;
   ulong drain_sig = head->sig;
   ulong drain_cnt = 0UL;
 
   do {
-    fd_bundle_pending_txn_t const * txn = pending_txn_peek_head( state->pending_txns );
+    fd_bundle_pending_txn_t const * txn = pending_txn_peek_head( txns );
 
     fd_txn_m_t * txnm = fd_chunk_to_laddr( state->verify_out.mem, state->verify_out.chunk );
     *txnm = (fd_txn_m_t) {
@@ -1062,11 +1260,12 @@ publish_after_credit( fd_bundle_tile_t * state ) {
       .payload_sz             = txn->payload_sz,
       .txn_t_sz               = 0U,
       .source_ipv4            = txn->source_ipv4,
-      .source_tpu             = FD_TXN_M_TPU_SOURCE_BUNDLE,
+      .source_tpu             = txn->source_tpu,
       .block_engine           = {
-        .bundle_id      = txn->bundle_seq,
-        .bundle_txn_cnt = txn->bundle_txn_cnt,
-        .commission     = txn->commission,
+        .bundle_id         = txn->bundle_seq,
+        .bundle_txn_cnt    = (ushort)txn->bundle_txn_cnt,
+        .commission        = txn->commission,
+        .commit_first_only = txn->commit_first_only,
       },
     };
     fd_memcpy( txnm->block_engine.commission_pubkey, txn->commission_pubkey, 32UL );
@@ -1077,9 +1276,9 @@ publish_after_credit( fd_bundle_tile_t * state ) {
     fd_stem_publish( stem, state->verify_out.idx, txn->sig, state->verify_out.chunk, sz, 0UL, 0UL, tspub );
     state->verify_out.chunk = fd_dcache_compact_next( state->verify_out.chunk, sz, state->verify_out.chunk0, state->verify_out.wmark );
 
-    pending_txn_remove_head( state->pending_txns );
+    pending_txn_remove_head( txns );
     drain_cnt++;
-  } while( fd_bundle_drain_continue( state->pending_txns, drain_sig, drain_seq, drain_cnt, TEST_STEM_BURST ) );
+  } while( fd_bundle_drain_continue( txns, drain_sig, drain_seq, drain_cnt, TEST_STEM_BURST ) );
 
   return drain_cnt;
 }
@@ -1180,18 +1379,18 @@ FD_UNIT_TEST( packet_publish_after_credit_atomic ) {
       FD_BUNDLE_CLIENT_REQ_Bundle_SubscribeBundles
   );
 
-  FD_TEST( pending_txn_cnt( state->pending_txns )==5UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==5UL );
   FD_TEST( published_txn_cnt( env )==0UL );
 
   FD_TEST( publish_after_credit( state )==3UL );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==2UL );
-  FD_TEST( pending_txn_peek_head( state->pending_txns )->bundle_seq==2UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==2UL );
+  FD_TEST( pending_txn_peek_head( state->pending_bundles )->bundle_seq==2UL );
   expect_published_txn( env, 0UL, 1UL, bundle_a0, sizeof(bundle_a0), 1UL, 3UL, 7U, builder_pubkey );
   expect_published_txn( env, 1UL, 1UL, bundle_a1, sizeof(bundle_a1), 1UL, 3UL, 7U, builder_pubkey );
   expect_published_txn( env, 2UL, 1UL, bundle_a2, sizeof(bundle_a2), 1UL, 3UL, 7U, builder_pubkey );
 
   FD_TEST( publish_after_credit( state )==2UL );
-  FD_TEST( pending_txn_empty( state->pending_txns ) );
+  FD_TEST( pending_txn_empty( state->pending_bundles ) );
   FD_TEST( published_txn_cnt( env )==5UL );
   expect_published_txn( env, 3UL, 1UL, bundle_b0, sizeof(bundle_b0), 2UL, 2UL, 7U, builder_pubkey );
   expect_published_txn( env, 4UL, 1UL, bundle_b1, sizeof(bundle_b1), 2UL, 2UL, 7U, builder_pubkey );
@@ -1243,9 +1442,11 @@ FD_UNIT_TEST( bundle_publish_all_or_nothing ) {
       FD_BUNDLE_CLIENT_REQ_Bundle_SubscribePackets
   );
 
-  FD_TEST( pending_txn_cnt( state->pending_txns )==6UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==5UL );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==1UL );
   FD_TEST( publish_after_credit( state )==5UL );
   FD_TEST( published_txn_cnt( env )==5UL );
+  FD_TEST( pending_txn_empty( state->pending_bundles ) );
   FD_TEST( pending_txn_cnt( state->pending_txns )==1UL );
   FD_TEST( pending_txn_peek_head( state->pending_txns )->sig==0UL );
 
@@ -1263,7 +1464,56 @@ FD_UNIT_TEST( bundle_publish_all_or_nothing ) {
   test_bundle_env_destroy( env );
 }
 
-/* Verify queue boundary behavior with mixed packets and bundles. */
+FD_UNIT_TEST( bundle_commit_first_only ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  fd_bundle_tile_t * state = env->state;
+  state->builder_info_avail = 1;
+
+  uchar const a0[]  = { 0xA0 };
+  uchar const a1[]  = { 0xA1 };
+  uchar const b0[]  = { 0xB0 };
+  uchar const b1[]  = { 0xB1 };
+  uchar const pkt[] = { 0x99 };
+  test_packet_desc_t bundle_a[] = {
+    { .payload=a0, .payload_sz=sizeof(a0) },
+    { .payload=a1, .payload_sz=sizeof(a1) },
+  };
+  test_packet_desc_t bundle_b[] = {
+    { .payload=b0, .payload_sz=sizeof(b0) },
+    { .payload=b1, .payload_sz=sizeof(b1) },
+  };
+  test_bundle_desc_t bundles[] = {
+    { .packets=bundle_a, .packet_cnt=2UL, .uuid={1,2,3}, .uuid_sz=3UL, .commit_first_only=1 },
+    { .packets=bundle_b, .packet_cnt=2UL, .uuid={4,5,6}, .uuid_sz=3UL, .commit_first_only=0 },
+  };
+  test_packet_desc_t packets[] = {
+    { .payload=pkt, .payload_sz=sizeof(pkt) },
+  };
+  uchar bundle_buf[ 512 ];
+  uchar packet_buf[ 128 ];
+  ulong bundle_sz = encode_subscribe_bundles_response( bundle_buf, sizeof(bundle_buf), bundles, 2UL );
+  ulong packet_sz = encode_subscribe_packets_response( packet_buf, sizeof(packet_buf), packets, 1UL );
+
+  fd_bundle_client_grpc_rx_msg( state, bundle_buf, bundle_sz, FD_BUNDLE_CLIENT_REQ_Bundle_SubscribeBundles );
+  fd_bundle_client_grpc_rx_msg( state, packet_buf, packet_sz, FD_BUNDLE_CLIENT_REQ_Bundle_SubscribePackets );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==4UL );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==1UL );
+
+  FD_TEST( publish_after_credit( state )==2UL );
+  FD_TEST( publish_after_credit( state )==2UL );
+  FD_TEST( publish_after_credit( state )==1UL );
+  FD_TEST( published_txn_cnt( env )==5UL );
+
+  uchar const expected[ 5 ] = { 1, 1, 0, 0, 0 };
+  for( ulong i=0UL; i<5UL; i++ ) {
+    FD_TEST( published_txn( env, i, NULL )->block_engine.commit_first_only==expected[ i ] );
+  }
+
+  test_bundle_env_destroy( env );
+}
+
+/* A bundle queued behind packets is still published before them. */
 
 FD_UNIT_TEST( mixed_queue_boundary_behavior ) {
   test_bundle_env_t env[1];
@@ -1308,23 +1558,25 @@ FD_UNIT_TEST( mixed_queue_boundary_behavior ) {
   fd_bundle_client_grpc_rx_msg( state, packet_buf1, packet_sz1, FD_BUNDLE_CLIENT_REQ_Bundle_SubscribePackets );
 
   uchar const zero_pubkey[ 32 ] = {0};
-  FD_TEST( pending_txn_cnt( state->pending_txns )==8UL );
-
-  FD_TEST( publish_after_credit( state )==4UL );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==4UL );
-  expect_published_txn( env, 0UL, 0UL, p0, sizeof(p0), 0UL, 1UL, 0U, zero_pubkey );
-  expect_published_txn( env, 1UL, 0UL, p1, sizeof(p1), 0UL, 1UL, 0U, zero_pubkey );
-  expect_published_txn( env, 2UL, 0UL, p2, sizeof(p2), 0UL, 1UL, 0U, zero_pubkey );
-  expect_published_txn( env, 3UL, 0UL, p3, sizeof(p3), 0UL, 1UL, 0U, zero_pubkey );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==6UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==2UL );
 
   FD_TEST( publish_after_credit( state )==2UL );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==2UL );
-  expect_published_txn( env, 4UL, 1UL, b0, sizeof(b0), 1UL, 2UL, 0U, zero_pubkey );
-  expect_published_txn( env, 5UL, 1UL, b1, sizeof(b1), 1UL, 2UL, 0U, zero_pubkey );
+  FD_TEST( pending_txn_empty( state->pending_bundles ) );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==6UL );
+  expect_published_txn( env, 0UL, 1UL, b0, sizeof(b0), 1UL, 2UL, 0U, zero_pubkey );
+  expect_published_txn( env, 1UL, 1UL, b1, sizeof(b1), 1UL, 2UL, 0U, zero_pubkey );
 
-  FD_TEST( publish_after_credit( state )==2UL );
-  FD_TEST( pending_txn_empty( state->pending_txns ) );
+  FD_TEST( publish_after_credit( state )==TEST_STEM_BURST );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==1UL );
+  expect_published_txn( env, 2UL, 0UL, p0, sizeof(p0), 0UL, 1UL, 0U, zero_pubkey );
+  expect_published_txn( env, 3UL, 0UL, p1, sizeof(p1), 0UL, 1UL, 0U, zero_pubkey );
+  expect_published_txn( env, 4UL, 0UL, p2, sizeof(p2), 0UL, 1UL, 0U, zero_pubkey );
+  expect_published_txn( env, 5UL, 0UL, p3, sizeof(p3), 0UL, 1UL, 0U, zero_pubkey );
   expect_published_txn( env, 6UL, 0UL, p4, sizeof(p4), 0UL, 1UL, 0U, zero_pubkey );
+
+  FD_TEST( publish_after_credit( state )==1UL );
+  FD_TEST( pending_txn_empty( state->pending_txns ) );
   expect_published_txn( env, 7UL, 0UL, p5, sizeof(p5), 0UL, 1UL, 0U, zero_pubkey );
 
   test_bundle_env_destroy( env );
@@ -1370,7 +1622,8 @@ FD_UNIT_TEST( no_publish_before_after_credit ) {
       bundle_buf, bundle_sz,
       FD_BUNDLE_CLIENT_REQ_Bundle_SubscribeBundles
   );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==3UL );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==1UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==2UL );
   FD_TEST( published_txn_cnt( env )==0UL );
 
   test_bundle_env_destroy( env );
@@ -1385,27 +1638,27 @@ FD_UNIT_TEST( bundle_drain_atomicity ) {
   /* Push bundle A (3 txns, bundle_seq=1) */
   for( ulong i=0; i<3; i++ ) {
     fd_bundle_pending_txn_t entry = { .sig=1UL, .bundle_seq=1UL };
-    pending_txn_push_tail( state->pending_txns, entry );
+    pending_txn_push_tail( state->pending_bundles, entry );
   }
 
   /* Push bundle B (2 txns, bundle_seq=2) */
   for( ulong i=0; i<2; i++ ) {
     fd_bundle_pending_txn_t entry = { .sig=1UL, .bundle_seq=2UL };
-    pending_txn_push_tail( state->pending_txns, entry );
+    pending_txn_push_tail( state->pending_bundles, entry );
   }
 
-  FD_TEST( pending_txn_cnt( state->pending_txns )==5UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==5UL );
 
   /* First drain: should pop exactly bundle A (3 txns) */
-  ulong drained = drain_one_bundle( state->pending_txns );
+  ulong drained = drain_one_bundle( state->pending_bundles );
   FD_TEST( drained==3UL );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==2UL );
-  FD_TEST( pending_txn_peek_head( state->pending_txns )->bundle_seq==2UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==2UL );
+  FD_TEST( pending_txn_peek_head( state->pending_bundles )->bundle_seq==2UL );
 
   /* Second drain: should pop exactly bundle B (2 txns) */
-  drained = drain_one_bundle( state->pending_txns );
+  drained = drain_one_bundle( state->pending_bundles );
   FD_TEST( drained==2UL );
-  FD_TEST( pending_txn_empty( state->pending_txns ) );
+  FD_TEST( pending_txn_empty( state->pending_bundles ) );
 
   test_bundle_env_destroy( env );
 }
@@ -1438,8 +1691,8 @@ FD_UNIT_TEST( packet_drain_batch ) {
   test_bundle_env_destroy( env );
 }
 
-/* Verify correct drain ordering when bundles and packets are
-   interleaved in the deque. */
+/* A bundle that arrives between packets is published before all of
+   them. */
 
 FD_UNIT_TEST( interleaved_drain ) {
   test_bundle_env_t env[1];
@@ -1453,24 +1706,22 @@ FD_UNIT_TEST( interleaved_drain ) {
 
   for( ulong i=0; i<3; i++ ) {
     fd_bundle_pending_txn_t b = { .sig=1UL, .bundle_seq=5UL };
-    pending_txn_push_tail( state->pending_txns, b );
+    pending_txn_push_tail( state->pending_bundles, b );
   }
 
   pending_txn_push_tail( state->pending_txns, pkt );
   pending_txn_push_tail( state->pending_txns, pkt );
 
-  FD_TEST( pending_txn_cnt( state->pending_txns )==6UL );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==3UL );
+  FD_TEST( pending_txn_cnt( state->pending_bundles )==3UL );
 
-  /* Drain 1: leading packet (1, stops because next entry is a bundle) */
-  FD_TEST( drain_one_bundle( state->pending_txns )==1UL );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==5UL );
+  /* Drain 1: the bundle (3 txns, same bundle_seq) */
+  FD_TEST( publish_after_credit( state )==3UL );
+  FD_TEST( pending_txn_empty( state->pending_bundles ) );
+  FD_TEST( pending_txn_cnt( state->pending_txns )==3UL );
 
-  /* Drain 2: bundle (3 txns, same bundle_seq) */
-  FD_TEST( drain_one_bundle( state->pending_txns )==3UL );
-  FD_TEST( pending_txn_cnt( state->pending_txns )==2UL );
-
-  /* Drain 3: trailing 2 packets batched (2 < STEM_BURST) */
-  FD_TEST( drain_one_bundle( state->pending_txns )==2UL );
+  /* Drain 2: the 3 packets batched (3 < STEM_BURST) */
+  FD_TEST( publish_after_credit( state )==3UL );
   FD_TEST( pending_txn_empty( state->pending_txns ) );
 
   test_bundle_env_destroy( env );
@@ -1557,6 +1808,192 @@ FD_UNIT_TEST( request_failed_clears_wait ) {
   test_bundle_env_destroy( env );
 }
 
+/* Verify that the client submits leader window info */
+
+/* Leader window info that cannot be sent is dropped once its slot
+   ends or the next slot replaces it */
+
+FD_UNIT_TEST( bundle_client_leader_window_info_expiry ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  test_bundle_env_mock_conn( env );
+  fd_bundle_tile_t * const state = env->state;
+  state->grpc_client->conn->peer_settings.max_concurrent_streams = 2;
+  FD_TEST( fd_grpc_client_request_is_blocked( state->grpc_client )==1 );
+  long const now = g_clock;
+
+  fd_bundle_client_queue_leader_window_info( state, 10UL, now+1000L );
+  fd_bundle_client_step_reconnect( state, now );
+  FD_TEST( state->leader_window_pending );
+  FD_TEST( !state->submit_leader_window_info_wait );
+  FD_TEST( fd_bundle_client_next_deadline( state, now )<=now+1000L ); /* wake to drop it */
+
+  fd_bundle_client_queue_leader_window_info( state, 11UL, now+2000L );
+  FD_TEST( state->metrics.leader_window_expired_cnt==1UL );
+  FD_TEST( state->leader_window_slot==11UL );
+
+  fd_bundle_client_step_reconnect( state, now+2000L );
+  FD_TEST( !state->leader_window_pending );
+  FD_TEST( state->metrics.leader_window_expired_cnt==2UL );
+  FD_TEST( state->metrics.leader_window_submitted_cnt==0UL );
+
+  test_bundle_env_destroy( env );
+}
+
+FD_UNIT_TEST( bundle_client_step_leader_window ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  test_bundle_env_mock_conn( env );
+  fd_bundle_tile_t * const state = env->state;
+  int busy = 0;
+
+  fd_bundle_client_queue_leader_window_info( state, 10UL, g_clock+(long)1e9 );
+  state->auther.state = FD_BUNDLE_AUTH_STATE_WAIT_TOKENS;
+  fd_bundle_client_step_leader_window( state, &busy );
+  FD_TEST( state->leader_window_pending );
+  FD_TEST( !busy );
+
+  state->auther.state = FD_BUNDLE_AUTH_STATE_DONE_WAIT;
+  fd_bundle_client_step_leader_window( state, &busy );
+  FD_TEST( !state->leader_window_pending );
+  FD_TEST( state->submit_leader_window_info_wait );
+  FD_TEST( state->leader_window_inflight_slot==10UL );
+  FD_TEST( state->metrics.leader_window_submitted_cnt==1UL );
+  FD_TEST( busy );
+  FD_TEST( !fd_grpc_client_tx_pending( state->grpc_client ) );
+
+  test_bundle_env_destroy( env );
+}
+
+/* Every failed leader window info is counted.  A timeout forces a
+   reconnect, a gRPC error does not. */
+
+FD_UNIT_TEST( bundle_client_leader_window_info_failed ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  test_bundle_env_mock_conn( env );
+  fd_bundle_tile_t * const state = env->state;
+
+  fd_grpc_resp_hdrs_t hdrs = { .h2_status = 200, .grpc_status = FD_GRPC_STATUS_INVALID_ARGUMENT };
+  state->submit_leader_window_info_wait = 1;
+  fd_bundle_client_grpc_rx_end( state, FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo, &hdrs );
+  FD_TEST( state->submit_leader_window_info_wait==0 );
+  FD_TEST( state->metrics.leader_window_failed_cnt==1UL );
+  FD_TEST( state->defer_reset==0 );
+
+  hdrs = (fd_grpc_resp_hdrs_t){ .h2_status = 200, .grpc_status = FD_GRPC_STATUS_FAILED_PRECONDITION };
+  fd_bundle_client_grpc_rx_end( state, FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo, &hdrs );
+  FD_TEST( state->metrics.leader_window_failed_cnt==2UL );
+  FD_TEST( state->defer_reset==0 );
+
+  fd_bundle_client_grpc_rx_timeout( state, FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo, FD_GRPC_DEADLINE_RX_END );
+  FD_TEST( state->metrics.leader_window_failed_cnt==3UL );
+  FD_TEST( state->defer_reset==1 );
+
+  test_bundle_env_destroy( env );
+}
+
+FD_UNIT_TEST( bundle_client_submit_leader_window_info ) {
+  test_bundle_env_t env[1];
+  test_bundle_env_create( env, wksp );
+  test_bundle_env_mock_conn( env );
+  fd_bundle_tile_t * const state       = env->state;
+  fd_grpc_client_t * const grpc_client = state->grpc_client;
+
+  FD_TEST( state->submit_leader_window_info_wait==0 );
+
+  /* Queued, but it's blocked on stream count ... */
+  FD_TEST( fd_grpc_client_request_is_blocked( state->grpc_client )==0 );
+  FD_TEST( state->grpc_client->stream_cnt==2 );
+  state->grpc_client->conn->peer_settings.max_concurrent_streams = 2;
+  FD_TEST( fd_grpc_client_request_is_blocked( state->grpc_client )==1 );
+  long const test_timestamp_ns = 1234567890123456789L;
+  ulong const test_slot = 999999UL;
+  fd_bundle_client_queue_leader_window_info( state, test_slot, test_timestamp_ns );
+  fd_bundle_client_step_reconnect( state, g_clock );
+  FD_TEST( state->submit_leader_window_info_wait==0 );
+  FD_TEST( state->leader_window_pending );
+  FD_TEST( fd_bundle_client_next_deadline( state, g_clock )<=g_clock ); /* retry at once */
+
+  /* Unblock it ... */
+  state->grpc_client->conn->peer_settings.max_concurrent_streams = 3;
+  FD_TEST( fd_grpc_client_request_is_blocked( state->grpc_client )==0 );
+  FD_TEST( fd_bundle_client_step_reconnect( state, g_clock )==1 );
+  FD_TEST( state->submit_leader_window_info_wait==1 );
+  FD_TEST( !state->leader_window_pending );
+  FD_TEST( state->metrics.leader_window_submitted_cnt==1UL );
+
+  /* Get newly created stream */
+  FD_TEST( !grpc_client->request_stream ); /* request instantly flushed */
+  ulong const stream_id = state->grpc_client->stream_ids[ 2 ];
+  fd_grpc_h2_stream_t * stream = &state->grpc_client->stream_pool[ 2 ];
+  FD_TEST( stream->s.stream_id==stream_id );
+  FD_TEST( stream->request_ctx==FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo );
+
+  /* Request header */
+  char const * const hdrs[] = {
+    ":method",      "POST",
+    ":scheme",      "https",
+    ":path",        "/block_engine.BlockEngineValidator/SubmitLeaderWindowInfo",
+    "te",           "trailers",
+    "content-type", "application/grpc+proto",
+    "user-agent",   "grpc-firedancer/0.0.0",
+    NULL
+  };
+  expect_h2_hdr( grpc_client->frame_tx, stream_id, hdrs );
+
+  /* Request body */
+  fd_h2_frame_hdr_t frame_hdr;
+  FD_TEST( fd_h2_rbuf_used_sz( grpc_client->frame_tx )>=sizeof(fd_h2_frame_hdr_t) );
+  fd_h2_rbuf_pop_copy( grpc_client->frame_tx, &frame_hdr, sizeof(fd_h2_frame_hdr_t) );
+  FD_TEST( fd_h2_frame_type( frame_hdr.typlen )==FD_H2_FRAME_TYPE_DATA );
+  FD_TEST( fd_uint_bswap( frame_hdr.r_stream_id )==stream_id );
+  FD_TEST( frame_hdr.flags==FD_H2_FLAG_END_STREAM );
+  fd_grpc_hdr_t grpc_hdr;
+  FD_TEST( fd_h2_rbuf_used_sz( grpc_client->frame_tx )>=sizeof(fd_grpc_hdr_t) );
+  fd_h2_rbuf_pop_copy( grpc_client->frame_tx, &grpc_hdr, sizeof(fd_grpc_hdr_t) );
+  FD_TEST( grpc_hdr.compressed==0 );
+  FD_TEST( grpc_hdr.msg_sz>0 );
+
+  /* Skip the protobuf message data */
+  ulong frame_len = fd_h2_frame_length( frame_hdr.typlen );
+  ulong remaining = frame_len - sizeof(fd_grpc_hdr_t);
+  if( remaining > 0UL ) {
+    FD_TEST( fd_h2_rbuf_used_sz( grpc_client->frame_tx ) >= remaining );
+    fd_h2_rbuf_skip( grpc_client->frame_tx, remaining );
+  }
+
+  /* Inject a response */
+  fd_bundle_client_grpc_rx_start( state, FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo );
+
+  /* Protobuf encoder util */
+  uchar pb_buf[ 128 ];
+  ulong pb_sz = 0UL;
+  block_engine_SubmitLeaderWindowInfoResponse resp = block_engine_SubmitLeaderWindowInfoResponse_init_default;
+#define ENCODE_MSG() do { \
+    pb_ostream_t ostream = pb_ostream_from_buffer( pb_buf, sizeof(pb_buf) ); \
+    FD_TEST( pb_encode( &ostream, &block_engine_SubmitLeaderWindowInfoResponse_msg, &resp ) ); \
+    pb_sz = ostream.bytes_written; \
+  } while(0)
+
+  /* Valid response */
+  ENCODE_MSG();
+  fd_bundle_client_grpc_rx_msg( state, pb_buf, pb_sz, FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo );
+  FD_TEST( state->submit_leader_window_info_wait==1 );
+
+  /* End stream */
+  fd_grpc_resp_hdrs_t grpc_resp_hdrs = {
+    .h2_status   = 200,
+    .grpc_status = FD_GRPC_STATUS_OK
+  };
+  fd_bundle_client_grpc_rx_end( state, FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo, &grpc_resp_hdrs );
+  FD_TEST( state->submit_leader_window_info_wait==0 );
+
+#undef ENCODE_MSG
+
+  test_bundle_env_destroy( env );
+}
+
 int
 main( int     argc,
       char ** argv ) {
@@ -1571,6 +2008,7 @@ main( int     argc,
 
   wksp = fd_wksp_new_anonymous( fd_cstr_to_shmem_page_sz( _page_sz ), page_cnt, fd_shmem_cpu_idx( numa_idx ), "wksp", 16UL );
   FD_TEST( wksp );
+
 
   fd_unit_tests( argc, argv );
 

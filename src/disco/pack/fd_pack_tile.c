@@ -376,6 +376,7 @@ typedef struct {
     ulong txn_cnt;
     ulong txn_received;
     ulong min_blockhash_height;
+    int   commit_first_only;
     fd_txn_e_t * _txn[ FD_PACK_MAX_TXN_PER_BUNDLE ];
     fd_txn_e_t * const * bundle; /* points to _txn when non-NULL */
   } current_bundle[1];
@@ -1120,6 +1121,7 @@ during_frag( fd_pack_ctx_t * ctx,
         ctx->current_bundle->txn_cnt              = txnm->block_engine.bundle_txn_cnt;
         ctx->current_bundle->min_blockhash_height = ULONG_MAX;
         ctx->current_bundle->txn_received         = 0UL;
+        ctx->current_bundle->commit_first_only    = !!txnm->block_engine.commit_first_only;
 
         if( FD_UNLIKELY( ctx->current_bundle->txn_cnt==0UL ) ) {
           FD_MCNT_INC( PACK, TXN_DROPPED_PARTIAL_BUNDLE, 1UL );
@@ -1139,6 +1141,9 @@ during_frag( fd_pack_ctx_t * ctx,
          we've been leader for a while in a row. */
       ulong block_height_to_use = fd_ulong_if( is_nonce, fd_ulong_max( ctx->block_height, ctx->highest_observed_block_height ), sig );
       ctx->current_bundle->min_blockhash_height = fd_ulong_min( ctx->current_bundle->min_blockhash_height, block_height_to_use );
+      ctx->cur_spot->txnp->flags                = fd_uint_if( ctx->current_bundle->commit_first_only,
+                                                              ctx->cur_spot->txnp->flags |  FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY,
+                                                              ctx->cur_spot->txnp->flags & ~FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY );
     } else {
       ctx->is_bundle = 0;
       ctx->cur_spot = fd_pack_insert_txn_init( ctx->pack );

@@ -408,12 +408,17 @@ struct fd_config {
       int  enabled;
       char url[ FD_URL_MAX ];
       char tls_domain_name[ FD_SNI_BUF_MAX ];
+      char tpu_url[ FD_URL_MAX ];
+      char tpu_tls_domain_name[ FD_SNI_BUF_MAX ];
       char tip_distribution_program_addr[ FD_BASE58_ENCODED_32_SZ ];
       char tip_payment_program_addr[ FD_BASE58_ENCODED_32_SZ ];
       char tip_distribution_authority[ FD_BASE58_ENCODED_32_SZ ];
       uint commission_bps;
       ulong keepalive_interval_millis;
       int   tls_cert_verify;
+      /* Harmonic scheduling strategy */
+      char strategy[ 8 ];
+      int  strategy_enum;
     } bundle;
 
     struct {
@@ -463,6 +468,15 @@ struct fd_config {
       ulong  send_buffer_size_mb;
       int    delay_startup;
     } rpc;
+
+    struct {
+      int    enabled;
+      char   listen_address[ 16 ];
+      ushort listen_port;
+      ulong  max_subscriptions;
+      ulong  tx_depth;
+      ulong  send_buffer_size_mb;
+    } grpc;
 
     struct {
       ushort repair_client_listen_port;

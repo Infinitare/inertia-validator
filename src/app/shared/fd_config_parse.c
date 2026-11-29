@@ -195,12 +195,15 @@ fd_config_extract_pod( uchar *       pod,
   CFG_POP      ( bool,   tiles.bundle.enabled                             );
   CFG_POP      ( cstr,   tiles.bundle.url                                 );
   CFG_POP      ( cstr,   tiles.bundle.tls_domain_name                     );
+  CFG_POP      ( cstr,   tiles.bundle.tpu_url                             );
+  CFG_POP      ( cstr,   tiles.bundle.tpu_tls_domain_name                 );
   CFG_POP      ( cstr,   tiles.bundle.tip_distribution_program_addr       );
   CFG_POP      ( cstr,   tiles.bundle.tip_payment_program_addr            );
   CFG_POP      ( cstr,   tiles.bundle.tip_distribution_authority          );
   CFG_POP      ( uint,   tiles.bundle.commission_bps                      );
   CFG_POP      ( ulong,  tiles.bundle.keepalive_interval_millis           );
   CFG_POP      ( bool,   tiles.bundle.tls_cert_verify                     );
+  CFG_POP      ( cstr,   tiles.bundle.strategy                            );
 
   CFG_POP      ( uint,   tiles.pack.max_pending_transactions              );
   CFG_POP      ( bool,   tiles.pack.use_consumed_cus                      );
@@ -236,6 +239,13 @@ fd_config_extract_pod( uchar *       pod,
   CFG_POP      ( ulong,  tiles.rpc.max_websocket_connections              );
   CFG_POP      ( ulong,  tiles.rpc.send_buffer_size_mb                    );
   CFG_POP      ( bool,   tiles.rpc.delay_startup                          );
+
+  CFG_POP      ( bool,   tiles.grpc.enabled                               );
+  CFG_POP      ( cstr,   tiles.grpc.listen_address                        );
+  CFG_POP      ( ushort, tiles.grpc.listen_port                           );
+  CFG_POP      ( ulong,  tiles.grpc.max_subscriptions                     );
+  CFG_POP      ( ulong,  tiles.grpc.tx_depth                              );
+  CFG_POP      ( ulong,  tiles.grpc.send_buffer_size_mb                   );
 
   CFG_POP      ( ushort, tiles.repair.repair_client_listen_port           );
   CFG_POP      ( ulong,  tiles.repair.slot_max                            );
