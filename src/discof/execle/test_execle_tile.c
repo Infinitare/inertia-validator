@@ -1400,7 +1400,7 @@ FD_UNIT_TEST( execle_simple_error_per_txn ) {
   test_fund_account( env, &recipient1, 222UL       );
 
   fd_txn_p_t txns[2];
-  test_build_system_transfer_txn ( &txns[0], bank, payer0, recipient0, 1234UL );
+  test_build_system_transfer_txn ( &txns[0], bank, payer0, recipient0, 1234567UL );
   test_build_system_transfer2_txn( &txns[1], bank, payer1, recipient1, 1UL, payer_start );
   uchar * out_mem = fd_chunk_to_laddr( env->execle->out_poh->mem, env->execle->out_poh->chunk );
   fd_memset( out_mem+2UL*sizeof(fd_txn_p_t), 0xFF, sizeof(fd_microblock_trailer_t) );
@@ -1927,7 +1927,7 @@ FD_UNIT_TEST( execle_bundle_instr_err_idx ) {
   test_fund_account( env, &recipient1, recipient1_start );
 
   fd_txn_p_t txns[2];
-  test_build_system_transfer_txn ( &txns[0], bank, fee_payer, recipient0, 1234UL );
+  test_build_system_transfer_txn ( &txns[0], bank, fee_payer, recipient0, 1234567UL );
   test_build_system_transfer2_txn( &txns[1], bank, fee_payer, recipient1, 1UL, payer_start );
   test_execle_run( env, txns, 2UL, 20U, 51UL, 1 );
 
