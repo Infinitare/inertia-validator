@@ -571,16 +571,19 @@ typedef struct fd_pack_penalty_treap fd_pack_penalty_treap_t;
 /* FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY: the maximum number of the
    bundles that arrived before our leader rotation which we execute
    during our leader rotation.  Any extra pre-rotation bundles are
-   dropped, in order of their declared tip. */
-#define FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY 16UL
+   dropped, bundles that aren't commit_first_only first, then in order
+   of their declared tip. */
+#define FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY 64UL
 
 /* fd_pack_pre_rotation_bundle represents a single pre-rotation bundle:
-   its transactions, in bundle order, in treap, the declared tip, and
-   the sequence number representing the order of insertion. */
+   its transactions, in bundle order, in treap, the declared tip, the
+   sequence number representing the order of insertion, and whether it
+   is commit_first_only. */
 struct fd_pack_pre_rotation_bundle {
   treap_t treap[1];
   ulong   tip;
   ulong   seq;
+  int     commit_first_only;
 };
 typedef struct fd_pack_pre_rotation_bundle fd_pack_pre_rotation_bundle_t;
 
@@ -813,7 +816,7 @@ FD_STATIC_ASSERT( offsetof(fd_pack_t, pending_txn_cnt)==FD_PACK_PENDING_TXN_CNT_
 /* Forward-declare some helper functions */
 static ulong delete_transaction( fd_pack_t * pack, fd_pack_ord_txn_t * txn, int delete_full_bundle, int move_from_penalty_treap );
 static inline void insert_bundle_impl( fd_pack_t * pack, ulong bundle_idx, ulong txn_cnt, fd_pack_ord_txn_t * * bundle, ulong expires_at );
-static inline ulong insert_pre_rotation_bundle_impl( fd_pack_t * pack, ulong txn_cnt, fd_pack_ord_txn_t * * bundle, ulong expires_at, ulong pre_rotation_tip );
+static inline ulong insert_pre_rotation_bundle_impl( fd_pack_t * pack, ulong txn_cnt, fd_pack_ord_txn_t * * bundle, ulong expires_at, fd_pack_pre_rotation_bundle_t const * cand );
 
 FD_FN_PURE ulong
 fd_pack_footprint( ulong                    pack_depth,
@@ -1696,16 +1699,19 @@ bundle_txn_declared_tip( fd_pack_ord_txn_t const * ord ) {
   return tip;
 }
 
-/* pre_rotation_bundle_worse returns 1 if bundle x has a smaller tip,
-   or the same tip but arrived later.  */
+/* pre_rotation_bundle_worse returns 1 if only bundle y is
+   commit_first_only, or if both or neither are and x has a smaller
+   tip, or the same tip but arrived later.  */
 static inline int
 pre_rotation_bundle_worse( fd_pack_pre_rotation_bundle_t const * x,
                            fd_pack_pre_rotation_bundle_t const * y ) {
+  if( x->commit_first_only!=y->commit_first_only ) return y->commit_first_only;
   return (x->tip<y->tip) | ((x->tip==y->tip) & (x->seq>y->seq));
 }
 
 static inline ulong
 pre_rotation_best_bundle_idx( fd_pack_t const * pack ) {
+  if( FD_LIKELY( !pack->pre_rotation_bundle_cnt ) ) return ULONG_MAX;
   ulong best = ULONG_MAX;
   for( ulong i=0UL; i<FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY; i++ ) {
     if( !treap_ele_cnt( pack->pre_rotation_bundles[ i ].treap ) ) continue;
@@ -1770,13 +1776,13 @@ fd_pack_insert_bundle_fini( fd_pack_t          * pack,
      duplicate nonce, but because the conflicting bundle didn't
      actually make it into the pre-rotation treap we would have
      discarded the transaction unnecessarily. */
-  ulong pre_rotation_tip = 0UL;
-  fd_pack_pre_rotation_bundle_t cand[ 1 ] = {{ .tip = 0UL, .seq = pack->pre_rotation_seq }};
+  fd_pack_pre_rotation_bundle_t cand[ 1 ] = {{ .tip               = 0UL,
+                                               .seq               = pack->pre_rotation_seq,
+                                               .commit_first_only = !!(bundle[ 0 ]->txnp->flags & FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY) }};
   if( FD_UNLIKELY( is_pre_rotation & !err ) ) {
     for( ulong i=0UL; i<txn_cnt; i++ ) {
-      pre_rotation_tip = fd_ulong_sat_add( pre_rotation_tip, bundle_txn_declared_tip( (fd_pack_ord_txn_t *)bundle[ i ] ) );
+      cand->tip = fd_ulong_sat_add( cand->tip, bundle_txn_declared_tip( (fd_pack_ord_txn_t *)bundle[ i ] ) );
     }
-    cand->tip = pre_rotation_tip;
     if( FD_UNLIKELY( pack->pre_rotation_bundle_cnt>=FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY ) ) {
       /* If we have to evict a pre-rotation bundle from the treap,
          check that the new bundle we are inserting does in fact have a
@@ -1919,7 +1925,7 @@ fd_pack_insert_bundle_fini( fd_pack_t          * pack,
   /* If the bundle is a pre-rotation bundle, insert it into the
      pre-rotation treap. */
   if( FD_UNLIKELY( is_pre_rotation ) ) {
-    ulong evicted = insert_pre_rotation_bundle_impl( pack, txn_cnt, (fd_pack_ord_txn_t * *)bundle, expires_at, pre_rotation_tip );
+    ulong evicted = insert_pre_rotation_bundle_impl( pack, txn_cnt, (fd_pack_ord_txn_t * *)bundle, expires_at, cand );
     *delete_cnt += evicted;
     replaces    |= evicted>0UL;
     return (0) | (replaces<<1) | ((!!nonce_txn_cnt)<<2);
@@ -2083,11 +2089,11 @@ insert_bundle_impl( fd_pack_t           * pack,
    free, it first evicts the worst bundle.  Returns the number of txns
    evicted. */
 static inline ulong
-insert_pre_rotation_bundle_impl( fd_pack_t           * pack,
-                                 ulong                 txn_cnt,
-                                 fd_pack_ord_txn_t * * bundle,
-                                 ulong                 expires_at,
-                                 ulong                 pre_rotation_tip ) {
+insert_pre_rotation_bundle_impl( fd_pack_t                           * pack,
+                                 ulong                                 txn_cnt,
+                                 fd_pack_ord_txn_t *                 * bundle,
+                                 ulong                                 expires_at,
+                                 fd_pack_pre_rotation_bundle_t const * cand ) {
   /* Evict from the pre-rotation treap if we have reached the limit */
   ulong evicted = 0UL;
   if( FD_UNLIKELY( pack->pre_rotation_bundle_cnt>=FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY ) ) {
@@ -2102,8 +2108,9 @@ insert_pre_rotation_bundle_impl( fd_pack_t           * pack,
     pre_rotation_bundle_idx++;
   }
   fd_pack_pre_rotation_bundle_t * pre_rotation_bundle = pack->pre_rotation_bundles + pre_rotation_bundle_idx;
-  pre_rotation_bundle->tip = pre_rotation_tip;
-  pre_rotation_bundle->seq = pack->pre_rotation_seq++;
+  pre_rotation_bundle->tip               = cand->tip;
+  pre_rotation_bundle->seq               = pack->pre_rotation_seq++;
+  pre_rotation_bundle->commit_first_only = cand->commit_first_only;
 
   ulong prev_reward = ((BUNDLE_L_PRIME * (BUNDLE_N - 1UL))) - 1UL;
   ulong prev_cost   = 1UL<<32;
