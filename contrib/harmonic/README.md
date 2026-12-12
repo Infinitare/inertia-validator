@@ -149,7 +149,7 @@ below), these upstream files carry edits:
 | `src/disco/events/fd_event_client.c` | `tx_flush()` encrypts queued HTTP/2 bytes (`fd_grpc_client_tls_tx`) instead of only flushing parked ciphertext |
 | `src/disco/verify/fd_verify_tile.c` | Drops transactions from our own QUIC TPU while the relayer lease is live (`RelayerOnly`) |
 | `src/disco/tiles.h`, `src/discof/execle/fd_execle_tile.c` | Per-transaction instruction errors and bundle position in the microblock trailer, for the grpc stream |
-| `src/discof/replay/fd_replay_tile.c` | Alpenglow leader slots end 20 ms later each (`FD_HARMONIC_AG_SLOT_EXTENSION_NS`) |
+| `src/discof/replay/fd_replay_tile.c` | Alpenglow leader slots end 30 ms later each (`FD_HARMONIC_AG_SLOT_EXTENSION_NS`) |
 | `book/guide/*.md`, `doc/*`, `CLAUDE.md`, `README.md` | Firedancer-only wording; the README's Inertia connection section |
 
 The Frankendancer config union, `is_firedancer`, `is_agave`,
