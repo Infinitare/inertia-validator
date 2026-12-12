@@ -326,6 +326,7 @@ make_nonce_transaction1( fd_txn_p_t * txnp,
   *(ptrs[2]) = 4; fd_memcpy( ptrs[2]+1, &loaded_data_sz, sizeof(uint)  );
 
   txnp->payload_sz = (ushort)(p-p_base);
+  txnp->flags      = 0U;
 }
 
 static void
@@ -2178,7 +2179,7 @@ test_pre_rotation_bundle_lifecycle( void ) {
   pack = init_all( 1024UL, 1UL, 8UL, &outcome );
   fd_pack_set_initializer_bundles_ready( pack );
   fd_pack_set_rotation_end_ns( pack, LONG_MIN );
-  for( ulong k=0UL; k<16UL; k++ ) FD_TEST( insert_tip_bundle( pack, 200UL+k, 9000UL, 0UL, "A", 1000UL )>=0 );
+  for( ulong k=0UL; k<64UL; k++ ) FD_TEST( insert_tip_bundle( pack, 200UL+k, 9000UL, 0UL, "A", 1000UL )>=0 );
   txn = fd_pack_insert_txn_init( pack );
   make_nonce_transaction1( txn->txnp, 131UL, 11.0, 5, 0, 'b' );
   FD_TEST( fd_pack_insert_txn_fini( pack, txn, 1000UL, &deleted )>=0 );
@@ -2188,8 +2189,8 @@ test_pre_rotation_bundle_lifecycle( void ) {
   make_tip_transaction1  ( bundle2[ 1 ]->txnp, 133UL, 10000U, 1000UL, 1UL, "C" );
   FD_TEST( fd_pack_insert_bundle_fini( pack, bundle2, 2UL, 1000UL, 0, NULL, &deleted )==FD_PACK_INSERT_REJECT_PRIORITY );
   FD_TEST( deleted==0UL );
-  FD_TEST( pre_rotation_bundle_cnt( pack )==16UL );
-  FD_TEST( fd_pack_avail_txn_cnt( pack )==17UL );
+  FD_TEST( pre_rotation_bundle_cnt( pack )==64UL );
+  FD_TEST( fd_pack_avail_txn_cnt( pack )==65UL );
   FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
 }
 
