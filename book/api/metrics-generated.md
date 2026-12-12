@@ -379,8 +379,14 @@
 | <span class="metrics-name">bundle_&#8203;last_&#8203;rtt_&#8203;nanos</span> | gauge | Latest block engine HTTP/2 PING round trip, 0 if none since connect |
 | <span class="metrics-name">bundle_&#8203;rtt_&#8203;smoothed_&#8203;nanos</span> | gauge | Smoothed block engine HTTP/2 PING round trip (RFC 9002), 0 if none since connect |
 | <span class="metrics-name">bundle_&#8203;rtt_&#8203;deviation_&#8203;nanos</span> | gauge | Mean deviation of block engine HTTP/2 PING round trips (RFC 9002 rttvar), 0 if none since connect |
+| <span class="metrics-name">bundle_&#8203;tpu_&#8203;conn_&#8203;state</span> | gauge | TPU endpoint connection state; Sleeping means the block engine connection is closed on purpose and the TPU connection is not serviced: 0=disconnected, 1=connecting, 2=connected, 3=sleeping |
+| <span class="metrics-name">bundle_&#8203;tpu_&#8203;txn_&#8203;rx</span> | counter | Transactions received from the TPU endpoint |
+| <span class="metrics-name">bundle_&#8203;leader_&#8203;window_&#8203;request_&#8203;tx</span> | counter | Leader window info requests sent to the block engine |
+| <span class="metrics-name">bundle_&#8203;leader_&#8203;window_&#8203;request_&#8203;failed</span> | counter | Leader window info requests that the block engine rejected, that timed out, or whose connection failed |
+| <span class="metrics-name">bundle_&#8203;leader_&#8203;window_&#8203;request_&#8203;expired_&#8203;dropped</span> | counter | Leader window info requests never sent because the slot ended or the next leader slot superseded them |
 | <span class="metrics-name">bundle_&#8203;message_&#8203;rx_&#8203;delay_&#8203;nanos</span> | histogram | Local wall clock minus server timestamp per block engine message; includes clock skew, negative clamped to 0 |
 | <span class="metrics-name">bundle_&#8203;txn_&#8203;pending</span> | gauge | Transactions buffered and waiting to be published |
+| <span class="metrics-name">bundle_&#8203;bundle_&#8203;txn_&#8203;pending</span> | gauge | Bundle transactions buffered and waiting to be published, included in TxnPending |
 | <span class="metrics-name">bundle_&#8203;txn_&#8203;buffer_&#8203;full_&#8203;dropped</span> | counter | Transactions dropped because the pending transaction buffer was full |
 
 </div>
@@ -396,6 +402,7 @@
 | <span class="metrics-name">verify_&#8203;txn_&#8203;processed</span><br/>{verify_&#8203;result="<span class="metrics-enum">parse_&#8203;failed</span>"} | counter | Transactions processed, by result (Transaction failed to parse) |
 | <span class="metrics-name">verify_&#8203;txn_&#8203;processed</span><br/>{verify_&#8203;result="<span class="metrics-enum">duplicate</span>"} | counter | Transactions processed, by result (Transaction was a duplicate) |
 | <span class="metrics-name">verify_&#8203;txn_&#8203;processed</span><br/>{verify_&#8203;result="<span class="metrics-enum">signature_&#8203;failed</span>"} | counter | Transactions processed, by result (Transaction failed signature verification) |
+| <span class="metrics-name">verify_&#8203;txn_&#8203;processed</span><br/>{verify_&#8203;result="<span class="metrics-enum">relayer_&#8203;only</span>"} | counter | Transactions processed, by result (Transaction arrived on our own TPU while the relayer was connected) |
 
 </div>
 
@@ -1990,6 +1997,30 @@
 | <span class="metrics-name">iavf_&#8203;tx_&#8203;buffer_&#8203;used</span> | gauge | TX buffers pending or submitted to the NIC |
 | <span class="metrics-name">iavf_&#8203;tx_&#8203;buffer_&#8203;free</span> | gauge | TX buffers available for a new transmit job |
 | <span class="metrics-name">iavf_&#8203;non_&#8203;fd_&#8203;pkt_&#8203;rx</span> | counter | Packets received by IAVF VFs that are not intended for Firedancer |
+
+</div>
+
+## Grpc Tile
+
+<div class="metrics">
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| <span class="metrics-name">grpc_&#8203;subscription_&#8203;count</span> | gauge | Active subscriptions to the gRPC streaming server |
+| <span class="metrics-name">grpc_&#8203;leader_&#8203;subscription_&#8203;count</span> | gauge | Active subscriptions to every transaction in this validator's leader slots |
+| <span class="metrics-name">grpc_&#8203;conn_&#8203;accepted</span> | counter | Connections accepted by the gRPC streaming server |
+| <span class="metrics-name">grpc_&#8203;conn_&#8203;rejected</span> | counter | Connections rejected because the connection limit was reached |
+| <span class="metrics-name">grpc_&#8203;conn_&#8203;err</span> | counter | Times accepting a connection failed |
+| <span class="metrics-name">grpc_&#8203;stream_&#8203;opened</span> | counter | Streams opened by gRPC clients |
+| <span class="metrics-name">grpc_&#8203;stream_&#8203;rejected</span> | counter | Streams rejected because of stream limits or an unimplemented path |
+| <span class="metrics-name">grpc_&#8203;stream_&#8203;evicted</span> | counter | Subscribers disconnected for falling too far behind |
+| <span class="metrics-name">grpc_&#8203;msg_&#8203;staged</span> | counter | Updates encoded |
+| <span class="metrics-name">grpc_&#8203;msg_&#8203;queued</span> | counter | Updates queued to a subscriber, summed over subscribers |
+| <span class="metrics-name">grpc_&#8203;msg_&#8203;dropped</span> | counter | Updates that could not be encoded because the send buffer was too small |
+| <span class="metrics-name">grpc_&#8203;msg_&#8203;abandoned</span> | counter | Updates that were staged but never broadcast |
+| <span class="metrics-name">grpc_&#8203;bytes_&#8203;tx</span> | counter | Data written to all subscribers |
+| <span class="metrics-name">grpc_&#8203;frags_&#8203;dropped</span> | counter | Input frags missed because the tile fell behind, reported to subscribers as gaps unless they came from pack |
+| <span class="metrics-name">grpc_&#8203;alt_&#8203;miss</span> | counter | Leader transactions sent without their lookup table accounts because pack's copy was missed |
 
 </div>
 

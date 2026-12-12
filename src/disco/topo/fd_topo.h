@@ -348,12 +348,18 @@ struct fd_topo_tile {
       ulong url_len;
       char  sni[ FD_SNI_BUF_MAX ];
       ulong sni_len;
+      /* Second gRPC endpoint (subscribePackets) for harmonic TPU stream */
+      char  tpu_url[ FD_URL_MAX ];
+      ulong tpu_url_len;
+      char  tpu_sni[ FD_SNI_BUF_MAX ];
+      ulong tpu_sni_len;
       char  identity_key_path[ PATH_MAX ];
       char  key_log_path[ PATH_MAX ];
       ulong buf_sz;
       ulong out_depth;
       ulong keepalive_interval_nanos;
       uchar tls_cert_verify : 1;
+      int   strategy; /* block_engine_SchedulingStrategy */
     } bundle;
 
     struct {
@@ -490,6 +496,15 @@ struct fd_topo_tile {
       char   snapshot_server_host[ FD_FQDN_BUF_MAX ];
       ushort snapshot_server_port;
     } rpc;
+
+    struct {
+      uint   listen_addr;
+      ushort listen_port;
+
+      ulong max_subscriptions;
+      ulong tx_depth;
+      ulong send_buffer_size_mb;
+    } grpc;
 
     struct {
       uint   prometheus_listen_addr;

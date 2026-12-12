@@ -303,6 +303,8 @@ handle_microblock( fd_execle_tile_t *  ctx,
   trailer->txn_ns_dt        = (fd_txn_ns_dt_t){0};
   trailer->bank_seq         = bank->bank_seq;
   trailer->exec_end_ticks   = LONG_MAX;
+  trailer->bundle_idx       = 0U;
+  trailer->bundle_cnt       = 0U;
 
   /* exec_start_ticks is the first transaction's load_start_ticks (an
      empty microblock reads the clock itself); microblock_start_ticks
@@ -340,6 +342,10 @@ handle_microblock( fd_execle_tile_t *  ctx,
 
     /* Stash the result in the flags value so that pack can inspect it. */
     txn->flags = (txn->flags & 0x00FFFFFFU) | ((uint)(-txn_out->err.txn_err)<<24);
+
+    trailer->exec_err    [ i ] = (schar)txn_out->err.exec_err;
+    trailer->exec_err_idx[ i ] = (uchar)fd_uint_if( txn_out->err.exec_err!=0, txn_out->err.exec_err_idx, 0U );
+    trailer->custom_err  [ i ] = txn_out->err.custom_err;
 
     /* Drop no-op transactions, we don't want to include these as they
        charge no fees. */
@@ -538,10 +544,14 @@ handle_bundle( fd_execle_tile_t *  ctx,
     ctx->txn_in[ i ].bundle.is_bundle = 1;
     ctx->txn_in[ i ].index_in_slot    = ctx->_txn_idx + i;
     ctx->txn_out[ i ].err.txn_err     = FD_RUNTIME_EXECUTE_SUCCESS;
+    ctx->txn_out[ i ].err.exec_err    = 0;
+    ctx->txn_out[ i ].err.custom_err  = 0U;
   }
 
+  int commit_first_only = (txn_cnt>1UL) & !!(txns[ 0 ].flags & FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY);
+
   /* Acquire all accdb resources in order to execute the bundle. */
-  int const setup_bundle = fd_runtime_prepare_bundle_accounts( ctx->runtime, bank, ctx->txn_in, ctx->txn_out, txn_cnt )==FD_RUNTIME_EXECUTE_SUCCESS;
+  int setup_bundle = fd_runtime_prepare_bundle_accounts( ctx->runtime, bank, ctx->txn_in, ctx->txn_out, txn_cnt )==FD_RUNTIME_EXECUTE_SUCCESS;
   ulong failed_idx = ULONG_MAX;
   if( FD_UNLIKELY( !setup_bundle ) ) {
     for( ulong i=0UL; i<txn_cnt; i++ ) {
@@ -570,13 +580,32 @@ handle_bundle( fd_execle_tile_t *  ctx,
     if( FD_UNLIKELY( !txn_out->err.is_committable || txn_out->err.txn_err!=FD_RUNTIME_EXECUTE_SUCCESS ) ) failed_idx = i;
   }
 
-  /* If all of the transactions in the bundle executed successfully, we
-     can commit the transactions in order.  At this point, we can also
-     accumulate unused CUs to the rebate.  Otherwise, if any transaction
-     fails, we need to exclude all the bundle transactions and rebate
-     all of the CUs. */
+  if( FD_UNLIKELY( commit_first_only & (failed_idx==ULONG_MAX) ) ) {
+    fd_runtime_fini_bundle( ctx->runtime );
+    setup_bundle = 0;
+
+    fd_txn_out_t * txn_out = &ctx->txn_out[ 0 ];
+    txn_out->err.txn_err = FD_RUNTIME_EXECUTE_SUCCESS;
+    int err = fd_runtime_prepare_bundle_accounts( ctx->runtime, bank, ctx->txn_in, ctx->txn_out, 1UL );
+    if( FD_LIKELY( err==FD_RUNTIME_EXECUTE_SUCCESS ) ) {
+      setup_bundle = 1;
+      fd_runtime_prepare_and_execute_txn( ctx->runtime, bank, &ctx->txn_in[ 0 ], txn_out );
+    } else {
+      txn_out->err.is_committable = 0;
+      txn_out->err.txn_err        = err;
+    }
+
+    txns[ 0 ].flags = (txns[ 0 ].flags & 0x00FFFFFFU) | ((uint)(-txn_out->err.txn_err)<<24);
+    if( FD_UNLIKELY( !txn_out->err.is_committable || txn_out->err.txn_err!=FD_RUNTIME_EXECUTE_SUCCESS ) ) failed_idx = 0UL;
+  }
+
+  ulong landed_cnt = fd_ulong_if( failed_idx==ULONG_MAX, fd_ulong_if( commit_first_only, 1UL, txn_cnt ), 0UL );
+
+  /* Commit the first landed_cnt transactions in order and accumulate
+     their unused CUs to the rebate.  Everything past landed_cnt is
+     excluded from the block and fully rebated. */
   if( FD_LIKELY( failed_idx==ULONG_MAX ) ) {
-    for( ulong i=0UL; i<txn_cnt; i++ ) {
+    for( ulong i=0UL; i<landed_cnt; i++ ) {
 
       fd_txn_in_t *  txn_in    = &ctx->txn_in[ i ];
       fd_txn_out_t * txn_out   = &ctx->txn_out[ i ];
@@ -624,11 +653,11 @@ handle_bundle( fd_execle_tile_t *  ctx,
       fd_metrics_tl[ MIDX( COUNTER, EXECLE, TXN_PROCESSED )+FD_METRICS_ENUM_TXN_RESULT_V_SUCCESS_IDX ]++;
       fd_metrics_tl[ MIDX( COUNTER, EXECLE, TXN_PROCESSED_BY_VERSION )+fd_execle_version_from_txn( TXN( &txns[ i ] ) ) ]++;
     }
-  } else {
-    /* A failed bundle is dropped in its entirety: every transaction is
-       marked non-committable and none of them land in the block. We
+  }
+  if( FD_UNLIKELY( landed_cnt<txn_cnt ) ) {
+    /* Non-landing transactions are marked non-committable.  We
        intentionally do NOT emit runtime_txn events here */
-    for( ulong i=0UL; i<txn_cnt; i++ ) {
+    for( ulong i=landed_cnt; i<txn_cnt; i++ ) {
 
       ctx->txn_out[ i ].err.is_committable = 0;
 
@@ -657,7 +686,14 @@ handle_bundle( fd_execle_tile_t *  ctx,
 
   if( FD_LIKELY( setup_bundle ) ) fd_runtime_fini_bundle( ctx->runtime );
 
-  if( FD_LIKELY( ctx->enable_rebates ) ) fd_pack_rebate_sum_add_txn( ctx->rebater, txns, writable_alt, txn_cnt );
+  if( FD_LIKELY( ctx->enable_rebates ) ) {
+    if( FD_UNLIKELY( landed_cnt && landed_cnt<txn_cnt ) ) {
+      fd_pack_rebate_sum_add_txn( ctx->rebater, txns,            writable_alt,            landed_cnt         );
+      fd_pack_rebate_sum_add_txn( ctx->rebater, txns+landed_cnt, writable_alt+landed_cnt, txn_cnt-landed_cnt );
+    } else {
+      fd_pack_rebate_sum_add_txn( ctx->rebater, txns, writable_alt, txn_cnt );
+    }
+  }
 
   for( ulong i=0UL; i<txn_cnt; i++ ) {
     fd_txn_out_t const * txn_out = &ctx->txn_out[ i ];
@@ -693,6 +729,11 @@ handle_bundle( fd_execle_tile_t *  ctx,
     trailer->bank_seq         = bank->bank_seq;
     trailer->exec_start_ticks = bundle_start_ticks;
     trailer->exec_end_ticks   = txn_end_ticks[ i ];
+    trailer->bundle_idx       = (uchar)i;
+    trailer->bundle_cnt       = (uchar)txn_cnt;
+    trailer->exec_err    [ 0 ] = (schar)txn_out->err.exec_err;
+    trailer->exec_err_idx[ 0 ] = (uchar)fd_uint_if( txn_out->err.exec_err!=0, txn_out->err.exec_err_idx, 0U );
+    trailer->custom_err  [ 0 ] = txn_out->err.custom_err;
 
     ulong execle_sig = fd_disco_execle_sig( slot, ctx->_pack_idx+i );
 

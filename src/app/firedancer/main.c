@@ -106,6 +106,7 @@ extern fd_topo_run_tile_t fd_tile_waker;
 extern fd_topo_run_tile_t fd_tile_mwaitx;
 extern fd_topo_run_tile_t fd_tile_gui;
 extern fd_topo_run_tile_t fd_tile_rpc;
+extern fd_topo_run_tile_t fd_tile_grpc;
 extern fd_topo_run_tile_t fd_tile_bundle;
 extern fd_topo_run_tile_t fd_tile_genesi;
 extern fd_topo_run_tile_t fd_tile_ipecho;
@@ -152,6 +153,7 @@ fd_topo_run_tile_t * TILES[] = {
   &fd_tile_mwaitx,
   &fd_tile_gui,
   &fd_tile_rpc,
+  &fd_tile_grpc,
   &fd_tile_bundle,
   &fd_tile_gossvf,
   &fd_tile_gossip,
@@ -196,6 +198,7 @@ extern action_t fd_action_remove_all_authorized_voters;
 extern action_t fd_action_set_identity;
 extern action_t fd_action_get_identity;
 extern action_t fd_action_failover;
+extern action_t fd_action_set_strategy;
 extern action_t fd_action_ps;
 extern action_t fd_action_monitor_gossip;
 extern action_t fd_action_snapshot_create;
@@ -221,6 +224,7 @@ action_t * ACTIONS[] = {
   &fd_action_set_identity,
   &fd_action_get_identity,
   &fd_action_failover,
+  &fd_action_set_strategy,
   &fd_action_ps,
   &fd_action_snapshot_create,
   &fd_action_wait,

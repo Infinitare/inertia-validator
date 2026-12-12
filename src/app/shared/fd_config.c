@@ -19,6 +19,7 @@
 #include "../../discof/restore/utils/fd_ssarchive.h"
 #include "../../discof/restore/utils/fd_wfs.h"
 #include "../../util/fd_boolau.h"
+#include "../../disco/bundle/proto/block_engine.pb.h"
 
 #include <unistd.h>
 #include <fcntl.h>
@@ -416,6 +417,9 @@ fd_config_fill( fd_config_t * config,
   }
   else if( FD_LIKELY( !strcmp( config->tiles.pack.schedule_strategy, "auction"  ) ) ) config->tiles.pack.schedule_strategy_enum = 2;
   else FD_LOG_ERR(( "[tiles.pack.schedule_strategy] %s not recognized", config->tiles.pack.schedule_strategy ));
+
+  if( FD_LIKELY( !strcmp( config->tiles.bundle.strategy, "fba" ) ) ) config->tiles.bundle.strategy_enum = block_engine_SchedulingStrategy_SCHEDULING_STRATEGY_FBA;
+  else FD_LOG_ERR(( "[tiles.bundle.strategy] %s not recognized, only \"fba\" is supported", config->tiles.bundle.strategy ));
 
   fd_config_fill_net( config );
   fd_config_fillf( config );

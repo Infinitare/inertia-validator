@@ -99,6 +99,55 @@ test_replay_frag_ingest( void ) {
   free( wksp );
 }
 
+/* ---- test: became_leader on replay_slot ------------------------------ */
+
+/* The leader notice shares the replay link with resets.  It must queue
+   SubmitLeaderWindowInfo and kick a client step so it goes out without
+   waiting for the next deadline. */
+
+static void
+test_replay_became_leader( void ) {
+  FD_LOG_NOTICE(( "TEST replay became_leader" ));
+
+  fd_bundle_tile_t * ctx = test_ctx;
+  memset( ctx, 0, sizeof(fd_bundle_tile_t) );
+
+  ulong alloc_sz = fd_ulong_align_up( FD_CHUNK_FOOTPRINT + sizeof(fd_became_leader_t), FD_CHUNK_ALIGN );
+  void * wksp = aligned_alloc( FD_CHUNK_ALIGN, alloc_sz );
+  FD_TEST( wksp );
+  memset( wksp, 0, alloc_sz );
+
+  ulong const in_idx = 0UL;
+  ctx->in_kind[ in_idx ] = IN_KIND_REPLAY_OUT;
+  ctx->replay_in.mem    = wksp;
+  ctx->replay_in.chunk0 = 0UL;
+  ctx->replay_in.wmark  = 0UL;
+
+  ctx->next_leader_slot     = 500UL;
+  ctx->reset_slot           = 100UL;
+  ctx->next_step_deadline   = LONG_MAX;
+
+  fd_became_leader_t * msg = (fd_became_leader_t *)fd_chunk_to_laddr( wksp, 0UL );
+  msg->slot        = 500UL;
+  msg->slot_end_ns = 123456789L;
+
+  during_frag( ctx, in_idx, 0UL, REPLAY_SIG_BECAME_LEADER, 0UL, sizeof(fd_became_leader_t), 0UL );
+  after_frag( ctx, in_idx, 0UL, REPLAY_SIG_BECAME_LEADER, sizeof(fd_became_leader_t), 0UL, 0UL, NULL );
+
+  FD_TEST( ctx->_became_leader->slot==500UL );
+  FD_TEST( ctx->_became_leader->slot_end_ns==123456789L );
+  FD_TEST( ctx->leader_window_pending );
+  FD_TEST( ctx->leader_window_slot==500UL );
+  FD_TEST( ctx->leader_window_slot_end_ns==123456789L );
+  FD_TEST( ctx->next_step_deadline==0L );
+
+  /* Not a reset */
+  FD_TEST( ctx->next_leader_slot==500UL );
+  FD_TEST( ctx->reset_slot==100UL );
+
+  free( wksp );
+}
+
 /* ---- test: maybe_sleep hysteresis ------------------------------------ */
 
 static void
@@ -457,6 +506,7 @@ main( int     argc,
   fd_boot( &argc, &argv );
 
   test_replay_frag_ingest();
+  test_replay_became_leader();
   test_maybe_sleep_no_replay();
   test_maybe_sleep_unknown_schedule();
   test_maybe_sleep_far_leader();

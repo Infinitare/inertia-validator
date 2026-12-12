@@ -12,6 +12,7 @@ static uint const state_sock_state[ 3 ] = { 1, 2, 3 };
 static uint const state_quic_state[ 3 ] = { 1, 2, 3 };
 static uint const state_bundle_state[ 3 ] = { 1, 2, 3 };
 static uint const state_bundle_conn_state[ 4 ] = { 1, 2, 3, 4 };
+static uint const state_bundle_tpu_conn_state[ 4 ] = { 1, 2, 3, 4 };
 static uint const state_verify_state[ 3 ] = { 1, 2, 3 };
 static uint const state_dedup_state[ 3 ] = { 1, 2, 3 };
 static uint const state_resolv_state[ 3 ] = { 1, 2, 3 };
@@ -540,7 +541,7 @@ static fd_metrics_sample_field_t const fields_quic[ 197 ] = {
   { 0, 0U, FD_METRICS_SAMPLE_CLOSE, NULL, 0UL },
 };
 
-static fd_metrics_sample_field_t const fields_bundle[ 75 ] = {
+static fd_metrics_sample_field_t const fields_bundle[ 81 ] = {
   { FD_METRICS_GAUGE_TILE_PID_OFF, 8U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_GAUGE_TILE_TID_OFF, 9U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_GAUGE_TILE_LAST_CPU_INDEX_OFF, 10U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
@@ -595,6 +596,11 @@ static fd_metrics_sample_field_t const fields_bundle[ 75 ] = {
   { FD_METRICS_GAUGE_BUNDLE_LAST_RTT_NANOS_OFF, 34U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_GAUGE_BUNDLE_RTT_SMOOTHED_NANOS_OFF, 35U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_GAUGE_BUNDLE_RTT_DEVIATION_NANOS_OFF, 36U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
+  { FD_METRICS_GAUGE_BUNDLE_TPU_CONN_STATE_OFF, 337613775U, FD_METRICS_SAMPLE_STATE, state_bundle_tpu_conn_state, 4UL },
+  { FD_METRICS_COUNTER_BUNDLE_TPU_TXN_RX_OFF, 499699948U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
+  { FD_METRICS_COUNTER_BUNDLE_LEADER_WINDOW_REQUEST_TX_OFF, 321113832U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
+  { FD_METRICS_COUNTER_BUNDLE_LEADER_WINDOW_REQUEST_FAILED_OFF, 508773311U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
+  { FD_METRICS_COUNTER_BUNDLE_LEADER_WINDOW_REQUEST_EXPIRED_DROPPED_OFF, 425641794U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_HISTOGRAM_BUNDLE_MESSAGE_RX_DELAY_NANOS_OFF, 37U, FD_METRICS_SAMPLE_OPEN, NULL, 0UL },
   { FD_METRICS_HISTOGRAM_BUNDLE_MESSAGE_RX_DELAY_NANOS_OFF+0, 1U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_HISTOGRAM_BUNDLE_MESSAGE_RX_DELAY_NANOS_OFF+1, 2U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
@@ -615,10 +621,11 @@ static fd_metrics_sample_field_t const fields_bundle[ 75 ] = {
   { FD_METRICS_HISTOGRAM_BUNDLE_MESSAGE_RX_DELAY_NANOS_OFF+16, 17U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { 0, 0U, FD_METRICS_SAMPLE_CLOSE, NULL, 0UL },
   { FD_METRICS_GAUGE_BUNDLE_TXN_PENDING_OFF, 38U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
+  { FD_METRICS_GAUGE_BUNDLE_BUNDLE_TXN_PENDING_OFF, 421682557U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_COUNTER_BUNDLE_TXN_BUFFER_FULL_DROPPED_OFF, 39U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
 };
 
-static fd_metrics_sample_field_t const fields_verify[ 45 ] = {
+static fd_metrics_sample_field_t const fields_verify[ 46 ] = {
   { FD_METRICS_GAUGE_TILE_PID_OFF, 8U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_GAUGE_TILE_TID_OFF, 9U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_GAUGE_TILE_LAST_CPU_INDEX_OFF, 10U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
@@ -663,6 +670,7 @@ static fd_metrics_sample_field_t const fields_verify[ 45 ] = {
   { FD_METRICS_COUNTER_VERIFY_TXN_PROCESSED_PARSE_FAILED_OFF, 3U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_COUNTER_VERIFY_TXN_PROCESSED_DUPLICATE_OFF, 4U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { FD_METRICS_COUNTER_VERIFY_TXN_PROCESSED_SIGNATURE_FAILED_OFF, 5U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
+  { FD_METRICS_COUNTER_VERIFY_TXN_PROCESSED_RELAYER_ONLY_OFF, 369401172U, FD_METRICS_SAMPLE_U64, NULL, 0UL },
   { 0, 0U, FD_METRICS_SAMPLE_CLOSE, NULL, 0UL },
 };
 
@@ -4671,8 +4679,8 @@ fd_metrics_sample_schema_t const fd_metrics_sample_tiles[] = {
   { "iavf", 64U, fields_iavf, 70UL, 848UL },
   { "sock", 24U, fields_sock, 52UL, 657UL },
   { "quic", 25U, fields_quic, 197UL, 2110UL },
-  { "bundle", 26U, fields_bundle, 75UL, 899UL },
-  { "verify", 27U, fields_verify, 45UL, 574UL },
+  { "bundle", 26U, fields_bundle, 81UL, 984UL },
+  { "verify", 27U, fields_verify, 46UL, 589UL },
   { "dedup", 28U, fields_dedup, 43UL, 552UL },
   { "resolv", 29U, fields_resolv, 81UL, 915UL },
   { "pack", 30U, fields_pack, 316UL, 3355UL },
@@ -4710,6 +4718,6 @@ fd_metrics_sample_schema_t const fd_metrics_sample_tiles[] = {
   { NULL, 0U, NULL, 0UL, 0UL }
 };
 
-char const * const fd_metrics_sample_skip[] = { "backt", "benchs", "solcap", NULL };
+char const * const fd_metrics_sample_skip[] = { "backt", "benchs", "grpc", "solcap", NULL };
 
 fd_metrics_sample_schema_t const fd_metrics_sample_link = { "link", 61U, fields_link, 9UL, 284UL };

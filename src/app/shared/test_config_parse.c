@@ -10,12 +10,8 @@ static char const cfg_str_1[] =
   "  entrypoints = [\"208.91.106.45:8080\"]";
 
 static char const cfg_str_oversized_array[] =
-  "[ledger]\n"
-  "  account_indexes = [\"01234567890123456789012345678901\"]";
-
-static char const cfg_str_invalid_aliased_array[] =
-  "[consensus]\n"
-  "  authorized_voter_paths = [1]";
+  "[snapshots.sources.gossip]\n"
+  "  allow_list = [\"123456789012345678901234567890123456789012345\"]";
 
 static char const cfg_str_2[] =
   "wumbo = \"mini\"";
@@ -188,16 +184,11 @@ main( int     argc,
   FD_TEST( config->tiles.shred.additional_shred_destinations_leader_cnt==1UL &&
            !strcmp( config->tiles.shred.additional_shred_destinations_leader[ 0 ], endpoint+8UL ) );
 
-  /* Reject invalid direct and aliased array elements. */
+  /* Reject oversized array elements. */
 
   memset( config, 0, sizeof(config_t) );
   pod = fd_pod_join( fd_pod_new( pod_mem, sizeof(pod_mem) ) );
   FD_TEST( fd_toml_parse( cfg_str_oversized_array, sizeof(cfg_str_oversized_array)-1UL, pod, scratch, sizeof(scratch), NULL )==FD_TOML_SUCCESS );
-  FD_TEST( !fd_config_extract_pod( pod, config ) );
-
-  memset( config, 0, sizeof(config_t) );
-  pod = fd_pod_join( fd_pod_new( pod_mem, sizeof(pod_mem) ) );
-  FD_TEST( fd_toml_parse( cfg_str_invalid_aliased_array, sizeof(cfg_str_invalid_aliased_array)-1UL, pod, scratch, sizeof(scratch), NULL )==FD_TOML_SUCCESS );
   FD_TEST( !fd_config_extract_pod( pod, config ) );
 
   /* Reject unrecognized config keys */

@@ -1,5 +1,16 @@
 # Firedancer
 
+This is a **Firedancer-only** fork built on `firedancer-io/firedancer`
+mainnet tags.  It carries Harmonic's block engine and relayer client
+(from `harmonic/samba` v26.10.8) but does not merge Harmonic's releases;
+Harmonic block mode was removed.  Upstream removed Frankendancer in
+v26.11; do not reintroduce Frankendancer code (`fdctl`, `fddev`,
+`src/discoh`, the `agave` submodule).
+
+Moving to a new upstream release is scripted — see
+`contrib/harmonic/README.md`.  After any upstream merge,
+`contrib/harmonic/strip-frankendancer.sh --check` must pass.
+
 Firedancer only supports x86-64 on Linux, other targets are not correct
 for example ARM due to TSO assumptions.
 

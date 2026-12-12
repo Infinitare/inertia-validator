@@ -23,6 +23,7 @@
 #include "../../disco/repair/fd_repair_serde.h"
 #include "../../disco/net/fd_net_tile.h"
 #include "../../discof/backup/fd_backup.h"
+#include "../../disco/bundle/fd_bundle_tpu.h"
 #include "../../discof/restore/fd_snapct_tile.h"
 #include "../../disco/gui/fd_gui_config_parse.h"
 #include "../../disco/quic/fd_tpu.h"
@@ -312,6 +313,7 @@ fd_topo_initialize( config_t * config ) {
   int snapshots_enabled   = !!config->gossip.entrypoints_cnt;
   int snapmk_enabled      = !!snapzp_tile_cnt;
   int rpc_enabled         = config->tiles.rpc.enabled;
+  int grpc_enabled        = config->tiles.grpc.enabled;
   int telemetry_enabled   = config->telemetry && strcmp( config->tiles.event.url, "" );
   int leader_enabled      = !!config->firedancer.layout.enable_block_production;
   int rserve_enabled      = config->tiles.rserve.enabled;
@@ -691,6 +693,11 @@ fd_topo_initialize( config_t * config ) {
     fd_topob_tile( topo, "rpc", "rpc", "metric_in", tile_to_cpu[ topo->tile_cnt ], 1, 0, 1 );
   }
 
+  if( FD_UNLIKELY( grpc_enabled ) ) {
+    fd_topob_wksp( topo, "grpc" );
+    fd_topob_tile( topo, "grpc", "grpc", "metric_in", tile_to_cpu[ topo->tile_cnt ], 0, 0, 0 );
+  }
+
   if( FD_UNLIKELY( solcap_enabled ) ) {
     fd_topob_wksp( topo, "solcap" );
     fd_topob_tile( topo, "solcap", "solcap", "metric_in", tile_to_cpu[ topo->tile_cnt ], 0, 0, 0 );
@@ -906,6 +913,12 @@ fd_topo_initialize( config_t * config ) {
     /**/                 fd_topob_tile_out( topo, "bundle", 0UL, "bundle_verif", 0UL );
     FOR(verify_tile_cnt) fd_topob_tile_in(  topo, "verify", i,             "metric_in", "bundle_verif",   0UL,        FD_TOPOB_RELIABLE,   FD_TOPOB_POLLED   );
 
+    fd_topob_wksp( topo, "relayer_lease" );
+    fd_topo_obj_t * relayer_lease_obj = fd_topob_obj( topo, "fseq", "relayer_lease" );
+    /**/                 fd_topob_tile_uses( topo, &topo->tiles[ fd_topo_find_tile( topo, "bundle", 0UL ) ], relayer_lease_obj, FD_SHMEM_JOIN_MODE_READ_WRITE );
+    FOR(verify_tile_cnt) fd_topob_tile_uses( topo, &topo->tiles[ fd_topo_find_tile( topo, "verify", i   ) ], relayer_lease_obj, FD_SHMEM_JOIN_MODE_READ_ONLY  );
+    FD_TEST( fd_pod_insertf_ulong( topo->props, relayer_lease_obj->id, "relayer_lease" ) );
+
     /**/                 fd_topob_tile_in(  topo, "sign",   0UL,           "metric_in", "bundle_sign",    0UL,        FD_TOPOB_UNRELIABLE, FD_TOPOB_POLLED   );
     /**/                 fd_topob_tile_out( topo, "bundle", 0UL,                        "bundle_sign",    0UL                                                );
     /**/                 fd_topob_tile_in(  topo, "bundle", 0UL,           "metric_in", "sign_bundle",    0UL,        FD_TOPOB_UNRELIABLE, FD_TOPOB_UNPOLLED );
@@ -919,6 +932,14 @@ fd_topo_initialize( config_t * config ) {
     }
 
     if( leader_enabled ) fd_topob_tile_in(  topo, "bundle", 0UL,           "metric_in", "replay_slot",    0UL,        FD_TOPOB_UNRELIABLE, FD_TOPOB_POLLED   );
+
+    /* bundle_gossi: bundle tile publishes TPU endpoint updates to gossip. */
+    if( leader_enabled ) {
+      fd_topob_wksp( topo, "bundle_gossi" );
+      fd_topob_link( topo, "bundle_gossi", "bundle_gossi", 128UL, sizeof(fd_bundle_tpu_update_t), 1UL );
+      fd_topob_tile_out( topo, "bundle", 0UL, "bundle_gossi", 0UL );
+      fd_topob_tile_in( topo, "gossip", 0UL, "metric_in", "bundle_gossi", 0UL, FD_TOPOB_RELIABLE, FD_TOPOB_POLLED );
+    }
 
     if( config->tiles.gui.enabled ) { /* GUI is the only consumer of bundle_status */
       fd_topob_wksp( topo, "bundle_status" );
@@ -978,6 +999,12 @@ fd_topo_initialize( config_t * config ) {
     fd_topob_tile_in( topo, "replay", 0UL, "metric_in", "rpc_replay",   0UL, FD_TOPOB_RELIABLE, FD_TOPOB_POLLED );
     fd_topob_tile_in( topo, "rpc",    0UL, "metric_in", "gossip_ciaddr", 0UL, FD_TOPOB_RELIABLE, FD_TOPOB_POLLED );
     fd_topob_tile_in( topo, "rpc",    0UL, "metric_in", "replay_epoch", 0UL, FD_TOPOB_RELIABLE, FD_TOPOB_POLLED );
+  }
+
+  if( FD_UNLIKELY( grpc_enabled ) ) {
+    fd_topob_tile_in( topo, "grpc", 0UL, "metric_in", "replay_out", 0UL, FD_TOPOB_UNRELIABLE, FD_TOPOB_POLLED );
+    if( leader_enabled ) FOR(execle_tile_cnt) fd_topob_tile_in( topo, "grpc", 0UL, "metric_in", "execle_poh",  i, FD_TOPOB_UNRELIABLE, FD_TOPOB_POLLED );
+    if( leader_enabled ) FOR(execle_tile_cnt) fd_topob_tile_in( topo, "grpc", 0UL, "metric_in", "pack_execle", i, FD_TOPOB_UNRELIABLE, FD_TOPOB_POLLED );
   }
 
   if( FD_UNLIKELY( solcap_enabled ) ) {
@@ -1975,6 +2002,23 @@ fd_topo_configure_tile( fd_topo_tile_t * tile,
       tile->rpc.snapshot_server_port = (ushort)listen_port;
     }
 
+  } else if( FD_UNLIKELY( !strcmp( tile->name, "grpc" ) ) ) {
+
+    if( FD_UNLIKELY( !fd_cstr_to_ip4_addr( config->tiles.grpc.listen_address, &tile->grpc.listen_addr ) ) )
+      FD_LOG_ERR(( "failed to parse grpc listen address `%s`", config->tiles.grpc.listen_address ));
+    tile->grpc.listen_port = config->tiles.grpc.listen_port;
+
+    if( FD_UNLIKELY( !config->tiles.grpc.max_subscriptions || config->tiles.grpc.max_subscriptions>64UL ) )
+      FD_LOG_ERR(( "[tiles.grpc.max_subscriptions] must be in [1,64]" ));
+    if( FD_UNLIKELY( !fd_ulong_is_pow2( config->tiles.grpc.tx_depth ) ) )
+      FD_LOG_ERR(( "[tiles.grpc.tx_depth] must be a power of two" ));
+    if( FD_UNLIKELY( !fd_ulong_is_pow2( config->tiles.grpc.send_buffer_size_mb ) ) )
+      FD_LOG_ERR(( "[tiles.grpc.send_buffer_size_mb] must be a power of two" ));
+
+    tile->grpc.max_subscriptions   = config->tiles.grpc.max_subscriptions;
+    tile->grpc.tx_depth            = config->tiles.grpc.tx_depth;
+    tile->grpc.send_buffer_size_mb = config->tiles.grpc.send_buffer_size_mb;
+
   } else if( FD_UNLIKELY( !strcmp( tile->name, "backt" ) ) ) {
 
     tile->backtest.root_distance = config->firedancer.development.backtest.root_distance;
@@ -1994,6 +2038,11 @@ fd_topo_configure_tile( fd_topo_tile_t * tile,
     tile->bundle.out_depth = config->tiles.verify.receive_buffer_size;
     tile->bundle.keepalive_interval_nanos = config->tiles.bundle.keepalive_interval_millis * (ulong)1e6;
     tile->bundle.tls_cert_verify = !!config->tiles.bundle.tls_cert_verify;
+    fd_cstr_ncpy( tile->bundle.tpu_url, config->tiles.bundle.tpu_url, sizeof(tile->bundle.tpu_url) );
+    tile->bundle.tpu_url_len = strnlen( tile->bundle.tpu_url, sizeof(tile->bundle.tpu_url)-1UL );
+    fd_cstr_ncpy( tile->bundle.tpu_sni, config->tiles.bundle.tpu_tls_domain_name, sizeof(tile->bundle.tpu_sni) );
+    tile->bundle.tpu_sni_len = strnlen( tile->bundle.tpu_sni, sizeof(tile->bundle.tpu_sni)-1UL );
+    tile->bundle.strategy = config->tiles.bundle.strategy_enum;
 
   } else if( FD_UNLIKELY( !strcmp( tile->name, "solcap" ) ) ) {
 

@@ -1745,6 +1745,47 @@ test_bundle_nonce( void ) {
   fd_pack_delete( fd_pack_leave( pack ) );
 }
 
+static void
+test_bundle_commit_first_only( void ) {
+  fd_pack_t * pack = init_all( 32UL, 1UL, 32UL, &outcome );
+  fd_txn_e_t * _bundle[ 3 ];
+  ulong _deleted;
+
+  fd_txn_e_t * const * bundle = fd_pack_insert_bundle_init( pack, _bundle, 1UL );
+  make_transaction1( bundle[ 0 ]->txnp, 0UL, 1000U, 100U, 11.0, "K", "", NULL, NULL );
+  bundle[ 0 ]->txnp->flags = FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY;
+  FD_TEST( fd_pack_insert_bundle_fini( pack, bundle, 1UL, 1000UL, 1, NULL, &_deleted )>=0 );
+  FD_TEST( fd_pack_schedule_next_microblock( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, FD_PACK_SCHEDULE_BUNDLE, outcome.results )==1UL );
+  FD_TEST(   outcome.results[ 0 ].txnp->flags & FD_TXN_P_FLAGS_INITIALIZER_BUNDLE  );
+  FD_TEST( !(outcome.results[ 0 ].txnp->flags & FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY) );
+  fd_pack_microblock_complete( pack, 0UL );
+  fd_pack_set_initializer_bundles_ready( pack );
+
+  bundle = fd_pack_insert_bundle_init( pack, _bundle, 3UL );
+  for( ulong i=0UL; i<3UL; i++ ) {
+    make_transaction1( bundle[ i ]->txnp, 1UL+i, 1000U, 100U, 11.0, "A", "B", NULL, NULL );
+    bundle[ i ]->txnp->flags = FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY;
+  }
+  FD_TEST( fd_pack_insert_bundle_fini( pack, bundle, 3UL, 1000UL, 0, NULL, &_deleted )>=0 );
+  FD_TEST( fd_pack_schedule_next_microblock( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, FD_PACK_SCHEDULE_BUNDLE, outcome.results )==3UL );
+  for( ulong i=0UL; i<3UL; i++ ) {
+    FD_TEST( outcome.results[ i ].txnp->flags & FD_TXN_P_FLAGS_BUNDLE            );
+    FD_TEST( outcome.results[ i ].txnp->flags & FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY );
+  }
+  fd_pack_microblock_complete( pack, 0UL );
+
+  fd_txn_e_t * txn = fd_pack_insert_txn_init( pack );
+  make_transaction1( txn->txnp, 4UL, 1000U, 100U, 11.0, "C", "D", NULL, NULL );
+  txn->txnp->flags = FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY;
+  FD_TEST( fd_pack_insert_txn_fini( pack, txn, 1000UL, &_deleted )>=0 );
+  FD_TEST( fd_pack_schedule_next_microblock( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, FD_PACK_SCHEDULE_TXN, outcome.results )==1UL );
+  FD_TEST( !(outcome.results[ 0 ].txnp->flags & FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY) );
+  fd_pack_microblock_complete( pack, 0UL );
+
+  FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
+  fd_pack_delete( fd_pack_leave( pack ) );
+}
+
 /* The Jito tip accounts */
 static char const * const TEST_TIP_ACCTS[ 8 ] = {
   "96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5", "HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe",
@@ -1816,6 +1857,7 @@ make_tip_transaction1( fd_txn_p_t * txnp,
   p += 12UL;
 
   txnp->payload_sz = (ushort)(p-p_base);
+  txnp->flags      = 0U;
 }
 
 static int
@@ -1906,17 +1948,17 @@ test_pre_rotation_bundles( void ) {
   FD_TEST( insert_tip_bundle( pack, 10UL, 100UL, 0UL, "A", 1000UL )>=0 );
   FD_TEST( insert_tip_bundle( pack, 11UL, 300UL, 1UL, "B", 1000UL )>=0 );
   FD_TEST( insert_tip_bundle( pack, 12UL, 200UL, 2UL, "C", 1000UL )>=0 );
-  for( ulong k=0UL; k<13UL; k++ ) FD_TEST( insert_tip_bundle( pack, 40UL+k, 1000UL+k, 3UL, "D", 1000UL )>=0 );
+  for( ulong k=0UL; k<61UL; k++ ) FD_TEST( insert_tip_bundle( pack, 40UL+k, 1000UL+k, 3UL, "D", 1000UL )>=0 );
   FD_TEST( insert_tip_bundle( pack, 13UL, 100UL, 3UL, "D", 1000UL )==FD_PACK_INSERT_REJECT_PRIORITY );
   FD_TEST( insert_tip_bundle( pack, 14UL,  50UL, 4UL, "E", 1000UL )==FD_PACK_INSERT_REJECT_PRIORITY );
   FD_TEST( insert_tip_bundle( pack, 15UL, 250UL, 5UL, "F", 1000UL )>=0 );
-  FD_TEST( pre_rotation_bundle_cnt( pack )==16UL );
-  FD_TEST( fd_pack_avail_txn_cnt( pack )==16UL );
-  FD_TEST( FD_MCNT_GET( PACK, PRE_ROTATION_BUNDLE_INSERTED )==inserted0+17UL );
+  FD_TEST( pre_rotation_bundle_cnt( pack )==64UL );
+  FD_TEST( fd_pack_avail_txn_cnt( pack )==64UL );
+  FD_TEST( FD_MCNT_GET( PACK, PRE_ROTATION_BUNDLE_INSERTED )==inserted0+65UL );
   FD_TEST( FD_MCNT_GET( PACK, PRE_ROTATION_BUNDLE_REJECTED )==rejected0+ 2UL );
   FD_TEST( FD_MCNT_GET( PACK, PRE_ROTATION_BUNDLE_EVICTED  )==evicted0 + 1UL );
   FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
-  for( ulong k=0UL; k<13UL; k++ ) FD_TEST( schedule_bundle_id( pack )==52UL-k );
+  for( ulong k=0UL; k<61UL; k++ ) FD_TEST( schedule_bundle_id( pack )==100UL-k );
   FD_TEST( schedule_bundle_id( pack )==11UL );
   FD_TEST( schedule_bundle_id( pack )==15UL );
   FD_TEST( schedule_bundle_id( pack )==12UL );
@@ -2007,6 +2049,28 @@ test_pre_rotation_bundles( void ) {
   FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
   FD_TEST( schedule_bundle_id( pack )==71UL );
   FD_TEST( schedule_bundle_id( pack )==72UL );
+
+  /* commit_first_only bundles outrank any declared tip */
+  pack = init_all( 1024UL, 1UL, 8UL, &outcome );
+  fd_pack_set_initializer_bundles_ready( pack );
+  fd_pack_set_rotation_end_ns( pack, LONG_MIN );
+  for( ulong k=0UL; k<64UL; k++ ) FD_TEST( insert_tip_bundle( pack, 100UL+k, 5000UL+k, 0UL, "A", 1000UL )>=0 );
+  for( ulong k=0UL; k<2UL; k++ ) {
+    fd_txn_e_t * _b[ 1 ];
+    fd_txn_e_t * const * b = fd_pack_insert_bundle_init( pack, _b, 1UL );
+    make_tip_transaction1( b[ 0 ]->txnp, 90UL+k, 10000U, 1UL, 1UL, "B" );
+    b[ 0 ]->txnp->flags = FD_TXN_P_FLAGS_COMMIT_FIRST_ONLY;
+    FD_TEST( fd_pack_insert_bundle_fini( pack, b, 1UL, 1000UL, 0, NULL, &deleted )>=0 );
+  }
+  FD_TEST( insert_tip_bundle( pack, 200UL, 9000UL, 0UL, "A", 1000UL )>=0 );
+  FD_TEST( insert_tip_bundle( pack, 201UL,    1UL, 0UL, "A", 1000UL )==FD_PACK_INSERT_REJECT_PRIORITY );
+  FD_TEST( pre_rotation_bundle_cnt( pack )==64UL );
+  FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
+  FD_TEST( schedule_bundle_id( pack )==90UL );
+  FD_TEST( schedule_bundle_id( pack )==91UL );
+  FD_TEST( schedule_bundle_id( pack )==200UL );
+  for( ulong k=0UL; k<61UL; k++ ) FD_TEST( schedule_bundle_id( pack )==163UL-k );
+  FD_TEST( schedule_bundle_id( pack )==ULONG_MAX );
 }
 
 static void
@@ -2223,6 +2287,7 @@ main( int     argc,
   test_duplicate_sig();
   test_nonce();
   test_bundle_nonce();
+  test_bundle_commit_first_only();
   test_pre_rotation_bundles();
   test_pre_rotation_bundle_lifecycle();
   test_pre_rotation_bundle_size_limit();
