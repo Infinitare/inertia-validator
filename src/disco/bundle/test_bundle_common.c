@@ -19,6 +19,7 @@ struct test_bundle_env {
   uchar *           out_dcache;
   int               server_sock;
   void *            deque_mem;
+  void *            bundle_deque_mem;
   ulong             waker_fseq[ FD_FSEQ_FOOTPRINT/sizeof(ulong) ] __attribute__((aligned(FD_FSEQ_ALIGN)));
 
   fd_bundle_tile_t state[1];
@@ -98,6 +99,10 @@ test_bundle_env_create( test_bundle_env_t * env,
   FD_TEST( env->deque_mem );
   state->pending_txns = pending_txn_join( pending_txn_new( env->deque_mem, pending_max ) );
   FD_TEST( state->pending_txns );
+  env->bundle_deque_mem  = fd_wksp_alloc_laddr( wksp, pending_txn_align(), pending_txn_footprint( pending_max ), 1UL );
+  FD_TEST( env->bundle_deque_mem );
+  state->pending_bundles = pending_txn_join( pending_txn_new( env->bundle_deque_mem, pending_max ) );
+  FD_TEST( state->pending_bundles );
 
   FD_TEST( fd_rng_new( state->rng, 0U, 0UL ) );
   long ka_interval = (long)1e9;
@@ -116,6 +121,9 @@ test_bundle_env_mock_conn_empty( test_bundle_env_t * env ) {
   fd_rng_new( ctx->rng, 42U, 42UL );
   ctx->tcp_sock_connected    = 1;
   ctx->auther.state          = FD_BUNDLE_AUTH_STATE_DONE_WAIT;
+  ctx->auther.refresh_at     = LONG_MAX;
+  ctx->auther.reauth_at      = LONG_MAX;
+  ctx->set_strategy_done     = 1; /* skip SetStrategy in tests */
   ctx->keepalive->ts_last_tx = ts_start;
   ctx->keepalive->ts_last_rx = ts_start;
   fd_rng_new( ctx->rng, 42U, 42UL );
@@ -201,5 +209,6 @@ test_bundle_env_destroy( test_bundle_env_t * env ) {
   fd_wksp_free_laddr( fd_dcache_delete( fd_dcache_leave( env->out_dcache ) ) );
   fd_wksp_free_laddr( env->state->grpc_client_mem );
   fd_wksp_free_laddr( pending_txn_delete( pending_txn_leave( env->state->pending_txns ) ) );
+  fd_wksp_free_laddr( pending_txn_delete( pending_txn_leave( env->state->pending_bundles ) ) );
   fd_memset( env, 0, sizeof(test_bundle_env_t) );
 }

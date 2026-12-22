@@ -12,25 +12,30 @@
 #include "../../waltz/resolv/fd_netdb.h"
 #include "../../waltz/fd_rtt_est.h"
 #include "../../util/hist/fd_histf.h"
+#include "../metrics/generated/fd_metrics_enums.h"
+#include "../tiles.h"
 
 #define FD_BUNDLE_CLIENT_MAX_TXN_PER_BUNDLE (5UL)
 
-/* Pending transaction buffer.  gRPC callbacks push decoded transactions
-   here.  after_credit drains one bundle per call by writing to dcache
-   and calling fd_stem_publish.
+/* Pending transaction buffers.  gRPC callbacks push decoded bundle
+   transactions to pending_bundles and packets to pending_txns.
+   after_credit drains bundles first, then packets, by writing to
+   dcache and calling fd_stem_publish.
 
-   Sized to match the bundle_verif output link depth. */
+   Each is sized to match the bundle_verif output link depth. */
 
 struct fd_bundle_pending_txn {
   uchar  payload[ FD_TXN_MTU ];
   ushort payload_sz;
   uint   source_ipv4;
   long   first_seen_nanos;
+  uchar  source_tpu;
   ulong  sig;
   ulong  bundle_seq;
   ulong  bundle_txn_cnt;
   uchar  commission;
   uchar  commission_pubkey[ 32 ];
+  uchar  commit_first_only;
 };
 
 typedef struct fd_bundle_pending_txn fd_bundle_pending_txn_t;
@@ -82,6 +87,15 @@ struct fd_bundle_metrics {
   ulong transport_fail_cnt;
   ulong missing_builder_info_fail_cnt;
   ulong backpressure_drop_cnt;
+
+  /* TPU endpoint metrics */
+  ulong tpu_txn_received_cnt;
+
+  /* Leader window info metrics */
+  ulong leader_window_submitted_cnt;
+  ulong leader_window_failed_cnt;
+  ulong leader_window_expired_cnt;
+
 
   fd_histf_t msg_rx_delay[1];
 };
@@ -154,15 +168,83 @@ struct fd_bundle_tile {
   uchar builder_info_wait  : 1;  /* Request already in-flight? */
   long  builder_info_valid_until;
 
+  /* Leader window info submission */
+  uchar submit_leader_window_info_wait : 1;  /* Request already in-flight? */
+  uchar leader_window_pending          : 1;  /* Queued, not yet sent? */
+  ulong leader_window_slot;                  /* Queued slot */
+  long  leader_window_slot_end_ns;           /* End of the queued slot */
+  ulong leader_window_inflight_slot;         /* Slot of the request in flight */
+
+  /* Scheduling strategy selection */
+  int   strategy;               /* block_engine_SchedulingStrategy value */
+  ulong strategy_seq;           /* bumped by the set-strategy command */
+  ulong strategy_seq_applied;   /* last strategy_seq acted on */
+  uchar set_strategy_done : 1;  /* SetStrategy RPC succeeded for this connection */
+  uchar set_strategy_wait : 1;  /* Request already in-flight? */
+
   /* Bundle subscriptions */
   uchar packet_subscription_live : 1;  /* Want to subscribe to a stream? */
   uchar packet_subscription_wait : 1;  /* Request already in-flight? */
   uchar bundle_subscription_live : 1;
   uchar bundle_subscription_wait : 1;
 
+  /* ========== TPU endpoint  ========== */
+
+  uint tpu_conn_enabled : 1;  /* Is the TPU connection configured? */
+  uint tpu_is_ssl : 1;
+
+  fd_tlsrec_conn_t tpu_tls_conn[1];
+
+  /* Config for TPU endpoint */
+  char   tpu_server_fqdn[ 256 ]; /* cstr */
+  ulong  tpu_server_fqdn_len;
+  char   tpu_server_sni[ 256 ]; /* cstr */
+  ulong  tpu_server_sni_len;
+  ushort tpu_server_tcp_port;
+
+  /* Resolver for TPU endpoint */
+  uint tpu_server_ip4_addr; /* last DNS lookup result */
+
+  /* TCP socket for TPU endpoint */
+  int  tpu_tcp_sock;
+  uint tpu_tcp_sock_connected : 1;
+  uint tpu_defer_reset : 1;
+  long tpu_cached_ts;
+
+  /* Keepalive for TPU endpoint */
+  fd_keepalive_t    tpu_keepalive[1];
+  fd_rtt_estimate_t tpu_rtt[1];
+
+  /* gRPC client for TPU endpoint */
+  void *                   grpc_client_tpu_mem;
+  fd_grpc_client_t *       tpu_grpc_client;
+  fd_grpc_client_metrics_t tpu_grpc_metrics[1];
+
+  /* Bundle authenticator for TPU endpoint */
+  fd_bundle_auther_t tpu_auther;
+
+  /* Bundle subscriptions for TPU endpoint */
+  uchar tpu_packet_subscription_live : 1;  /* Want to subscribe to a stream? */
+  uchar tpu_packet_subscription_wait : 1;  /* Request already in-flight? */
+
+  /* Cached TPU configs from GetTpuConfigs RPC */
+  uchar  tpu_config_avail : 1;  /* TPU config available? (potentially stale) */
+  uchar  tpu_config_wait  : 1;  /* Request already in-flight? */
+  long   tpu_config_valid_until;
+  uint   tpu_config_tpu_ip4_addr;       /* network byte order */
+  ushort tpu_config_tpu_port;           /* host byte order */
+  uint   tpu_config_tpu_fwd_ip4_addr;   /* network byte order */
+  ushort tpu_config_tpu_fwd_port;       /* host byte order */
+
+  /* Error backoff for TPU endpoint */
+  uint  tpu_backoff_iter;
+  long  tpu_backoff_until;
+  long  tpu_backoff_reset;
+
   /* Bundle state */
   ulong bundle_seq;
   ulong bundle_txn_cnt;
+  uchar bundle_commit_first_only;
 
   /* Error backoff */
   fd_rng_t rng[1];
@@ -174,7 +256,9 @@ struct fd_bundle_tile {
   fd_stem_context_t *       stem;
   fd_bundle_out_ctx_t       verify_out;
   fd_bundle_out_ctx_t       plugin_out;
+  fd_bundle_out_ctx_t       gossip_out;
   fd_bundle_pending_txn_t * pending_txns;
+  fd_bundle_pending_txn_t * pending_bundles;
 
   /* App metrics */
   fd_bundle_metrics_t metrics;
@@ -203,6 +287,21 @@ struct fd_bundle_tile {
     ulong       chunk0;
     ulong       wmark;
   } replay_in;
+
+  ulong * relayer_lease;
+  long    relayer_lease_ticks;
+
+  /* TPU status for gossip updates */
+  uchar tpu_status_recent;  /* most recently observed TPU status */
+  uchar tpu_status_gossip;  /* last TPU status sent to gossip link */
+  /* TPU address last sent to gossip */
+  uint   tpu_gossip_tpu_ip4_addr;
+  ushort tpu_gossip_tpu_port;
+  uint   tpu_gossip_tpu_fwd_ip4_addr;
+  ushort tpu_gossip_tpu_fwd_port;
+
+  /* Replay became_leader message */
+  fd_became_leader_t _became_leader[1];
 };
 
 typedef struct fd_bundle_tile fd_bundle_tile_t;
@@ -212,6 +311,28 @@ typedef struct fd_bundle_tile fd_bundle_tile_t;
 #define FD_BUNDLE_CLIENT_REQ_Bundle_SubscribePackets            4
 #define FD_BUNDLE_CLIENT_REQ_Bundle_SubscribeBundles            5
 #define FD_BUNDLE_CLIENT_REQ_Bundle_GetBlockBuilderFeeInfo      6
+
+/* Leader window info submission */
+#define FD_BUNDLE_CLIENT_REQ_SubmitLeaderWindowInfo             8
+
+/* FD_BUNDLE_INERTIA_PROTOCOL is the version of the interface between
+   this validator and inertia-tpu (the inertia.v1.Stream service and
+   the bundle semantics it relies on).  It is sent as "inertia/<n>" in
+   the user-agent of every block engine and TPU endpoint request.
+   inertia-tpu rejects a validator whose protocol differs from its own,
+   so that validator keeps advertising its own TPU and produces blocks
+   without it.  Bump it together with fork::PROTOCOL in inertia-tpu on
+   every incompatible change, e.g. to stream.proto. */
+#define FD_BUNDLE_INERTIA_PROTOCOL (1UL)
+
+#define FD_BUNDLE_RELAYER_LEASE_NS (2000000000L)
+
+/* TPU endpoint request context IDs */
+#define FD_BUNDLE_CLIENT_REQ_SubscribePacketsTPU                9
+#define FD_BUNDLE_CLIENT_REQ_GetTpuConfigs                      10
+
+/* Scheduling strategy selection */
+#define FD_BUNDLE_CLIENT_REQ_SetStrategy                        11
 
 FD_PROTOTYPES_BEGIN
 
@@ -244,13 +365,18 @@ int
 fd_bundle_client_step_reconnect( fd_bundle_tile_t * ctx,
                                  long               now );
 
+void
+fd_bundle_client_step_leader_window( fd_bundle_tile_t * ctx,
+                                     int *              charge_busy );
+
 /* fd_bundle_client_next_deadline returns when fd_bundle_client_step
    next needs to run absent any fd event.  While TCP is connecting,
    returns the connection setup deadline; while disconnected, returns
    the reconnect time (at least now).  Once connected, considers gRPC
-   deadlines, keepalive, builder info expiry and connection setup.
-   Returns now if decrypted bytes are buffered in the native TLS/gRPC
-   client and TLS TX is not blocked; blocked TX waits for EPOLLOUT. */
+   deadlines, keepalive, builder info expiry, auth token refresh and
+   connection setup.  Returns now if decrypted bytes are buffered in
+   the native TLS/gRPC client and TLS TX is not blocked; blocked TX
+   waits for EPOLLOUT. */
 
 long
 fd_bundle_client_next_deadline( fd_bundle_tile_t const * ctx,
@@ -328,6 +454,13 @@ fd_bundle_client_grpc_rx_timeout(
 int
 fd_bundle_client_status( fd_bundle_tile_t const * ctx );
 
+/* fd_bundle_tpu_client_status provides a "check engine light" for the
+   TPU connection.  Returns the same status codes as fd_bundle_client_status.
+   If TPU connection is not enabled, always returns DISCONNECTED. */
+
+int
+fd_bundle_tpu_client_status( fd_bundle_tile_t const * ctx );
+
 /* fd_bundle_request_ctx_cstr returns the gRPC method name for a
    FD_BUNDLE_CLIENT_REQ_* ID.  Returns "unknown" the ID is not
    recognized. */
@@ -346,6 +479,48 @@ fd_bundle_client_reset( fd_bundle_tile_t * ctx );
 
 void
 fd_bundle_client_send_ping( fd_bundle_tile_t * ctx );
+
+/* fd_bundle_client_queue_leader_window_info queues a notice to the
+   block engine that we are leader for slot, ending at slot_end_ns.  The
+   next client step sends it.  It replaces any notice not sent yet, and
+   is dropped if not sent before slot_end_ns. */
+
+void
+fd_bundle_client_queue_leader_window_info( fd_bundle_tile_t * ctx,
+                                           ulong              slot,
+                                           long               slot_end_ns );
+
+/* ========== TPU endpoint functions ========== */
+
+/* fd_bundle_tpu_client_grpc_callbacks provides callbacks for TPU grpc_client. */
+
+extern fd_grpc_client_callbacks_t fd_bundle_tpu_client_grpc_callbacks;
+
+/* fd_bundle_tpu_client_step drives the TPU endpoint client logic.
+   Similar to fd_bundle_client_step but for the TPU connection. */
+
+void
+fd_bundle_tpu_client_step( fd_bundle_tile_t * bundle,
+                           int *              charge_busy );
+
+/* fd_bundle_tpu_tls_keylog is the fd_tls secrets callback for the TPU
+   connection (keylog_fd must be open). */
+
+void
+fd_bundle_tpu_tls_keylog( void const * handshake,
+                          void const * recv_secret,
+                          void const * send_secret,
+                          uint         encryption_level );
+
+/* fd_bundle_tpu_client_reset resets the TPU connection. */
+
+void
+fd_bundle_tpu_client_reset( fd_bundle_tile_t * ctx );
+
+/* fd_bundle_tpu_client_send_ping enqueues a PING frame for the TPU connection. */
+
+void
+fd_bundle_tpu_client_send_ping( fd_bundle_tile_t * ctx );
 
 FD_PROTOTYPES_END
 
