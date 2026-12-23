@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
-# Move main to origin/main, rebuild, pre-download PEER's current snapshot pair into SNAPDIR,
+# Move main to origin/main, rebuild, pre-download the current snapshot pair into SNAPDIR,
 # then restart Firedancer and follow the log.  Everything but the restart
 # runs while the validator is up, and any failure aborts before it.
+# Snapshots come from the first server in CONFIG's [snapshots.sources] that
+# answers, or from PEER=http://host:port if set.
 # Set PULL=0, BUILD=0 or SNAPSHOT=0 to skip a step.
 set -euo pipefail
 
-PEER=${PEER:-http://162.19.112.132:8899}
+CONFIG=${CONFIG:-/home/sol/config.toml}
+PEER=${PEER:-}
 SNAPDIR=${SNAPDIR:-/mnt/ledger/snapshots}
 LOG=${LOG:-/home/sol/logs/firedancer.log}
 RESTART_CMD=${RESTART_CMD:-sudo systemctl restart firedancer}
+
+die() { echo "error: $*" >&2; exit 1; }
+
+# server URLs in CONFIG's [snapshots.sources]
+servers() {
+  sed -n '/^[[:space:]]*\[snapshots\.sources\]/,/^[[:space:]]*\[/{s/#.*//;p;}' "$CONFIG" |
+    grep -oE "https?://[^\"' ,]+"
+}
 
 # filename PEER currently serves at $1 (snapshot.tar.bz2 or incremental-snapshot.tar.bz2)
 current() {
@@ -37,12 +48,19 @@ main() {
 
   if [[ ${SNAPSHOT:-1} == 1 ]]; then
     rm -f "$SNAPDIR"/.*.part
-    full=$(current snapshot.tar.bz2)
+    peers=${PEER:-$(servers)} || die "no servers under [snapshots.sources] in $CONFIG, set PEER=http://host:port"
+    full=
+    for PEER in $peers; do
+      full=$(current snapshot.tar.bz2) && break
+      echo "no snapshot from $PEER" >&2
+    done
+    [[ -n $full ]] || die "no snapshot server answered, not restarting: add one under [snapshots.sources] in $CONFIG"
+    echo "snapshots from $PEER"
     fetch "$full"
-    incr=$(current incremental-snapshot.tar.bz2)
-    [[ $incr == incremental-snapshot-$(cut -d- -f2 <<<"$full")-* ]] || { echo "peer rotated its full snapshot, rerun" >&2; exit 1; }
+    incr=$(current incremental-snapshot.tar.bz2) || die "no incremental snapshot from $PEER"
+    [[ $incr == incremental-snapshot-$(cut -d- -f2 <<<"$full")-* ]] || die "$PEER rotated its full snapshot, rerun"
     fetch "$incr"
-    [[ $(current snapshot.tar.bz2) == "$full" ]] || { echo "peer rotated its full snapshot, rerun" >&2; exit 1; }
+    [[ $(current snapshot.tar.bz2) == "$full" ]] || die "$PEER rotated its full snapshot, rerun"
   fi
 
   echo "restarting: $RESTART_CMD"
